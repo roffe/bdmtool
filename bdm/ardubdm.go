@@ -22,7 +22,6 @@ import (
 	"time"
 
 	"go.bug.st/serial"
-	"go.bug.st/serial/enumerator"
 )
 
 const (
@@ -109,21 +108,6 @@ type flasher struct {
 }
 
 func (a *ArduBDM) drv() *flasher { return &flasher{cpu32: a} }
-
-// arduPorts lists the USB serial ports the adapter could be on.
-func arduPorts() []string {
-	ports, err := enumerator.GetDetailedPortsList()
-	if err != nil {
-		return nil
-	}
-	var out []string
-	for _, p := range ports {
-		if p.IsUSB {
-			out = append(out, p.Name)
-		}
-	}
-	return out
-}
 
 // OpenArdu connects to an ardubdm on the given port.
 func OpenArdu(name string) (*ArduBDM, error) {

@@ -2,6 +2,7 @@ package bdm
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
 	"strconv"
@@ -147,16 +148,18 @@ func (u *UI) CombiDumpWindow() {
 }
 
 func (u *UI) uploadArdubdm() {
-	// get last word from the selected adapter name
-	parts := strings.Fields(u.adapterSel.Selected)
-	lastWord := parts[len(parts)-1]
+	port := strings.TrimSpace(u.port.Text)
+	if port == "" {
+		dialog.ShowError(errors.New("pick the port the ArduBDM is on"), u.win)
+		return
+	}
 	// busy makes logf marshal onto the UI thread from the worker goroutine.
 	if !u.busy.CompareAndSwap(false, true) {
 		return
 	}
 	u.connectBtn.Disable()
 	go func() {
-		err := avrflash.Update(lastWord, 115200, firmwares.ArduBDMHex, u.logf)
+		err := avrflash.Update(port, 115200, firmwares.ArduBDMHex, u.logf)
 		fyne.Do(func() {
 			u.busy.Store(false)
 			u.connectBtn.Enable()

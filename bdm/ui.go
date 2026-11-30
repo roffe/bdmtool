@@ -49,29 +49,19 @@ type Identifier interface {
 }
 
 type adapterDef struct {
-	name string
-	open func() (Adapter, error)
+	name   string
+	open   func() (Adapter, error)
+	serial bool // opened on the port in the Port field instead
 }
+
+const arduName = "ArduBDM"
 
 var adapters = []adapterDef{
-	{"CombiAdapter", openCombi},
-	{"USB BDM", opener(OpenBDM)},
-	{"USB BDM MkII", opener(OpenBDM2)},
-	{"bdmtoy", opener(OpenToy)},
-}
-
-var fixedAdapters = len(adapters)
-
-// One ardubdm entry per USB serial port present at startup.
-// refreshAdapters rebuilds the adapter list: the fixed ones plus one entry
-// per serial port an ardubdm could be on, so a board plugged in after start
-// shows up when the list is refreshed.
-func refreshAdapters() {
-	adapters = adapters[:fixedAdapters]
-	for _, p := range arduPorts() {
-		adapters = append(adapters, adapterDef{"ardubdm on " + p,
-			func() (Adapter, error) { return OpenArdu(p) }})
-	}
+	{name: "CombiAdapter", open: openCombi},
+	{name: "USB BDM", open: opener(OpenBDM)},
+	{name: "USB BDM MkII", open: opener(OpenBDM2)},
+	{name: "bdmtoy", open: opener(OpenToy)},
+	{name: arduName, serial: true},
 }
 
 func opener[T Adapter](open func() (T, error)) func() (Adapter, error) {
@@ -109,6 +99,8 @@ type UI struct {
 
 	adapter     *canvas.Text
 	adapterSel  *widget.Select
+	port        *portEntry
+	portRow     *fyne.Container
 	status      *canvas.Text
 	prog        *widget.ProgressBar
 	ecuSel      *widget.Select
@@ -189,33 +181,28 @@ func (u *UI) build() fyne.CanvasObject {
 	u.connectBtn = widget.NewButton("Connect", u.toggleConnect)
 
 	prefs := fyne.CurrentApp().Preferences()
-	u.adapterSel = widget.NewSelect(nil, func(name string) {
-		prefs.SetString("bdmtool.adapter", name)
-	})
-	adapterNames := func() []string {
-		refreshAdapters()
-		names := make([]string, len(adapters))
-		for i, a := range adapters {
-			names[i] = a.name
-		}
-		return names
+	u.port = newPortEntry()
+	u.port.SetText(prefs.String("bdmtool.port"))
+	u.portRow = container.NewBorder(nil, nil, widget.NewLabel("Port:"), nil, u.port)
+	adapterNames := make([]string, len(adapters))
+	for i, a := range adapters {
+		adapterNames[i] = a.name
 	}
-	u.adapterSel.SetOptions(adapterNames())
-	// Restore last used adapter; SetSelected ignores names not in the list
-	// (e.g. an ardubdm port that is gone), so fall back to the first.
-	u.adapterSel.SetSelected(prefs.String("bdmtool.adapter"))
+	u.adapterSel = widget.NewSelect(adapterNames, func(name string) {
+		prefs.SetString("bdmtool.adapter", name)
+		u.portRow.Hidden = !adapters[u.adapterSel.SelectedIndex()].serial
+		u.portRow.Refresh()
+	})
+	saved := prefs.String("bdmtool.adapter")
+	if port, ok := strings.CutPrefix(saved, "ardubdm on "); ok { // 3.0.13 and older
+		saved = arduName
+		u.port.SetText(port)
+	}
+	// SetSelected ignores names not in the list, so fall back to the first.
+	u.adapterSel.SetSelected(saved)
 	if u.adapterSel.SelectedIndex() < 0 {
 		u.adapterSel.SetSelectedIndex(0)
 	}
-	// Rescan the serial ports, keeping the current choice if it still exists.
-	refreshBtn := widget.NewButtonWithIcon("", theme.ViewRefreshIcon(), func() {
-		cur := u.adapterSel.Selected
-		u.adapterSel.SetOptions(adapterNames())
-		u.adapterSel.SetSelected(cur)
-		if u.adapterSel.SelectedIndex() < 0 {
-			u.adapterSel.SetSelectedIndex(0)
-		}
-	})
 
 	names := make([]string, len(ECUs))
 	for i, e := range ECUs {
@@ -268,7 +255,8 @@ func (u *UI) build() fyne.CanvasObject {
 	u.setOps(false)
 
 	head := container.NewVBox(
-		container.NewBorder(nil, nil, widget.NewLabel("Adapter:"), container.NewHBox(refreshBtn, u.connectBtn), u.adapterSel),
+		container.NewBorder(nil, nil, widget.NewLabel("Adapter:"), u.connectBtn, u.adapterSel),
+		u.portRow,
 		container.NewPadded(u.adapter),
 		widget.NewSeparator(),
 		u.identifyBtn,
@@ -339,12 +327,24 @@ func (u *UI) toggleConnect() {
 	if !u.busy.CompareAndSwap(false, true) {
 		return
 	}
-	sel := max(u.adapterSel.SelectedIndex(), 0)
+	def := adapters[max(u.adapterSel.SelectedIndex(), 0)]
+	open, name := def.open, def.name
+	if def.serial {
+		port := strings.TrimSpace(u.port.Text)
+		if port == "" {
+			u.busy.Store(false)
+			dialog.ShowError(errors.New("pick the port the ArduBDM is on"), u.win)
+			return
+		}
+		fyne.CurrentApp().Preferences().SetString("bdmtool.port", port)
+		open = opener(func() (*ArduBDM, error) { return OpenArdu(port) })
+		name += " on " + port
+	}
 	u.connectBtn.Disable()
 	setText(u.adapter, "Connecting...")
 	// Off the UI thread: opening probes the hardware and can take seconds.
 	go func() {
-		c, err := adapters[sel].open()
+		c, err := open()
 		var major, minor byte
 		var verr error
 		if err == nil {
@@ -362,7 +362,6 @@ func (u *UI) toggleConnect() {
 			u.c = c
 			debugLog = u.logf
 			statusLog = func(t string) { fyne.Do(func() { setText(u.status, t) }) }
-			name := adapters[sel].name
 			if verr != nil {
 				u.logf("firmware version unavailable: %v", verr)
 				setText(u.adapter, "Connected")
@@ -372,6 +371,7 @@ func (u *UI) toggleConnect() {
 			}
 			u.connectBtn.SetText("Disconnect")
 			u.adapterSel.Disable()
+			u.port.Disable()
 			u.setOps(true)
 			u.logf("%s connected", name)
 		})
@@ -387,6 +387,7 @@ func (u *UI) Disconnect() {
 	setText(u.adapter, "Disconnected")
 	u.connectBtn.SetText("Connect")
 	u.adapterSel.Enable()
+	u.port.Enable()
 	u.setOps(false)
 	u.logf("Disconnected")
 }
