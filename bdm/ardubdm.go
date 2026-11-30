@@ -138,9 +138,12 @@ func OpenArdu(name string) (*ArduBDM, error) {
 		return nil, fmt.Errorf("%s: %w", name, err)
 	}
 	_ = p.SetReadTimeout(100 * time.Millisecond)
+	// DTR must stay asserted past the AVR's 65 ms reset start-up delay. A
+	// shorter pulse leaves a board without a clamp diode on RESET (Nanos,
+	// the first v3 boards) streaming zeros instead of booting.
 	reset := func() {
 		_ = p.SetDTR(true)
-		time.Sleep(10 * time.Millisecond)
+		time.Sleep(250 * time.Millisecond)
 		_ = p.SetDTR(false)
 	}
 	// After a plug the board can sit silent until reset, and the open alone
