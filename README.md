@@ -15,7 +15,7 @@ Reads and writes SAAB Trionic (and Volvo CEM) ECU flash and SRAM over BDM
   MkII and the clones keep the adapter's own `0x4c`/`0x4d` routines.
 - USB BDM
 - USB BDM MkII
-- ardubdm (ATmega328PB over USB serial; one entry per serial port found at startup)
+- ArduBDM (ATmega328P/PB over USB serial). Pick its port in the Port field: the drop down lists every serial port with what is plugged into it, and on Linux fills in the /dev/serial/by-id path.
 - bdmtoy (STM32F103, USB `ffff:0107`) on firmware 2.2 or later, old-style CPU32 BDM. See [bdmtoy](#bdmtoy).
 
 ## Supported ECUs
