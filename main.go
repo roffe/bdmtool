@@ -24,6 +24,7 @@ import (
 
 func main() {
 	shot := flag.String("screenshot", "", "write a PNG of the main window to this path and exit")
+	server := flag.Bool("server", false, "listen on "+bdm.ShareAddr+" for other programs (ardubdm's bdmcmd.py) to reset the target or borrow the adapter")
 	flag.Parse()
 	a := fyneapp.NewWithID("com.roffe.bdmtool")
 	meta := a.Metadata()
@@ -45,6 +46,11 @@ func main() {
 			os.Exit(1)
 		}
 		return
+	}
+	if *server {
+		if err := ui.Share(); err != nil {
+			fmt.Fprintln(os.Stderr, "server:", err)
+		}
 	}
 	w.SetContent(ui)
 	w.SetMainMenu(ui.Menu())

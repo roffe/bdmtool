@@ -96,6 +96,7 @@ type UI struct {
 	content fyne.CanvasObject
 	c       Adapter
 	busy    atomic.Bool
+	lent    bool // disconnected for another program (share.go) until it reclaims
 
 	adapter     *canvas.Text
 	adapterSel  *widget.Select
