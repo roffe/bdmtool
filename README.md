@@ -29,7 +29,7 @@ Reads and writes SAAB Trionic (and Volvo CEM) ECU flash and SRAM over BDM
 - MC68331
 - Volvo CEM
 - Saab SID (HCS12), ArduBDM only
-- Saab SRS 12771237 (HCS12), ArduBDM only, flash read only
+- Saab SRS 12771237 (HCS12), ArduBDM only
 
 ### MC68331
 
@@ -120,13 +120,21 @@ Same ArduBDM and cable as the SID, wired to pins 23 (BKGD), 42 (RESET),
   until the write cycle ends). BDM Tool then reads it back and compares.
 - The software updates the 95320 while it runs (counters), so two dumps
   taken with the module running in between differ in a few bytes.
-- Flash Write and Erase are refused: the RAM drivers would have to feed
-  the watchdog too, and the SID's driver addresses aren't RAM on this part.
+- Flash Write works like the SID's (checksums first, only the KiBs that
+  differ, checksums again after) but through one RAM program that never
+  halts (`srsflash.bin`, `driver/srsflash.s`): it feeds the watchdog,
+  checksums the flash and erases and programs a KiB on commands written
+  over BDM while it runs. It erases both 512-byte halves of a KiB, so it
+  doesn't matter whether the part's sectors are 512 or 1024 bytes. Erase on
+  its own is refused, as on the SID.
 
 Bench-verified 2026-12-07: flash in 32 s, identical to a separate dump made
 with the stub by hand; the 95320 in 2 s, two reads identical; a 95320 write
 in 4.7 s with verify, after which the module's software loaded its
 configuration from it instead of its defaults; Stop leaves the stub running.
+2026-12-08: writing back the identical flash image took 1.5 s (checksums
+only); a write that changed one KiB (page 3D, B000) took 2.4 s, writing the
+original back another 2.4 s, and a read afterwards matched the original dump.
 
 ## Build and run
 
@@ -158,7 +166,7 @@ bdmtool -h                   # flags and the operations
 type from the window's list, without case, or any part of one name that matches only it.
 Operations: `read`, `write`, `verify` (each with a file), `erase`, `read-sram`, `write-sram`
 (the EEPROM on the SID), `info`, `stop`, `reset`. A write does not verify by itself except on the
-SID; add `verify FILE` after it. The Windows release is a windowed app and prints nothing there.
+HCS12 ECUs; add `verify FILE` after it. The Windows release is a windowed app and prints nothing there.
 
 ## Embedding
 

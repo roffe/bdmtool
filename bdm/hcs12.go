@@ -80,15 +80,28 @@ var srs95320 []byte
 //go:embed srs95320w.bin
 var srs95320w []byte
 
+// srsflash (ardubdm driver/srsflash.s) feeds the watchdog and runs the command written to
+// srsGo: srsSumsCmd puts the flash checksums at srsSums, srsProgCmd erases the KiB at srsAddr
+// in page srsPage and programs it from srsBuf.
+//
+//go:embed srsflash.bin
+var srsFlash []byte
+
 const (
 	srsName    = "Saab SRS 12771237 (HCS12)"
 	hcStubAddr = 0x1000
 
 	srsReader = 0x1800
 	srsBuf    = 0x0400
+	srsSums   = 0x0800
 	srsDone   = 0x1400
 	srsSR     = 0x1401
 	srsGo     = 0x1402
+	srsPage   = 0x1403
+	srsAddr   = 0x1404
+
+	srsSumsCmd = 1
+	srsProgCmd = 2
 )
 
 var hcKeepalive = map[string][]byte{srsName: srsKick}
@@ -197,13 +210,6 @@ func (a *ArduBDM) srsRead95320(e *ECU, w io.Writer, prog progressFn) error {
 	return err
 }
 
-func hcReadOnly(e *ECU) error {
-	if hcKeepalive[e.Name] != nil {
-		return fmt.Errorf("%s flash is read only: the RAM drivers would have to feed its watchdog too", e.Name)
-	}
-	return nil
-}
-
 func (a *ArduBDM) hcReset() error {
 	if err := a.hcInit(); err != nil {
 		return err
@@ -265,6 +271,9 @@ func (a *ArduBDM) srsWaitDone(limit time.Duration) error {
 		}
 		if v == 0x5A {
 			return nil
+		}
+		if v != 0 {
+			return fmt.Errorf("stopped with flag %02X", v)
 		}
 		if time.Now().After(end) {
 			return fmt.Errorf("did not finish (flag %02X)", v)
@@ -333,16 +342,21 @@ func (a *ArduBDM) hcReadEEPROM(e *ECU, w io.Writer, prog progressFn) error {
 // programs only the KiBs that differ, then checks the checksums again: moving data over BDM is
 // what takes the time (about 7 KB/s at the SID's 2.1 MHz), not the flash.
 func (a *ArduBDM) hcWriteFlash(e *ECU, bin []byte, prog progressFn) error {
-	if err := hcReadOnly(e); err != nil {
-		return err
-	}
 	if uint32(len(bin)) != e.FlashSize {
 		return fmt.Errorf("file is %d bytes, %s flash is %d", len(bin), e.Name, e.FlashSize)
 	}
 	if sec := bin[len(bin)-0xF1]; sec&3 != 2 {
 		return fmt.Errorf("the file's security byte (FF0F) is %02X: the %s would come up secured, BDM shut out until flash and EEPROM are mass erased", sec, e.Name)
 	}
-	if err := a.hcEnter(e); err != nil {
+	srs := e.Name == srsName
+	if srs {
+		if err := a.hcHalt(); err != nil {
+			return err
+		}
+		if err := a.hcRun(srsFlash, srsReader); err != nil {
+			return err
+		}
+	} else if err := a.hcEnter(e); err != nil {
 		return err
 	}
 	want := hcSumBlocks(bin)
@@ -362,9 +376,15 @@ func (a *ArduBDM) hcWriteFlash(e *ECU, bin []byte, prog progressFn) error {
 		return nil
 	}
 	total := uint64(len(offs) * arduLoad)
-	err = a.hcProgram(hcFlashDriver, hcFCLK, bin, offs, hcFlashRun, func(off int) (uint16, byte) {
+	at := func(off int) (uint16, byte) {
 		return uint16(hcWindow + off%hcPage), hcFirstPage(e) + byte(off/hcPage)
-	}, func(d uint32) { prog(uint32(uint64(d) * uint64(e.FlashSize) / total)) })
+	}
+	p := func(d uint32) { prog(uint32(uint64(d) * uint64(e.FlashSize) / total)) }
+	if srs {
+		err = a.srsProgram(bin, offs, at, p)
+	} else {
+		err = a.hcProgram(hcFlashDriver, hcFCLK, bin, offs, hcFlashRun, at, p)
+	}
 	if err != nil {
 		return err
 	}
@@ -376,6 +396,30 @@ func (a *ArduBDM) hcWriteFlash(e *ECU, bin []byte, prog progressFn) error {
 			return fmt.Errorf("verify failed: page %02X %04X differs from the file",
 				hcFirstPage(e)+byte(i*arduLoad/hcPage), hcWindow+i*arduLoad%hcPage)
 		}
+	}
+	return nil
+}
+
+// srsCmd has srsflash.bin run cmd on page and addr and waits for it.
+func (a *ArduBDM) srsCmd(cmd, page byte, addr uint16, limit time.Duration) error {
+	if _, err := a.batch([]req{hcW8(srsDone, 0), hcW8(srsPage, page), hcW16(srsAddr, addr), hcW8(srsGo, cmd)}); err != nil {
+		return err
+	}
+	return a.srsWaitDone(limit)
+}
+
+// srsProgram loads each KiB at offs into srsBuf and has srsflash.bin erase and program it.
+// A flag of 10 or 20 is FSTAT's ACCERR or PVIOL: the flash refused the command.
+func (a *ArduBDM) srsProgram(data []byte, offs []int, at func(off int) (uint16, byte), prog progressFn) error {
+	for i, off := range offs {
+		if err := a.hcLoad(srsBuf, data[off:off+arduLoad]); err != nil {
+			return err
+		}
+		addr, page := at(off)
+		if err := a.srsCmd(srsProgCmd, page, addr, hcFlashRun); err != nil {
+			return fmt.Errorf("flash page %02X %04X: %w", page, addr, err)
+		}
+		prog(uint32((i + 1) * arduLoad))
 	}
 	return nil
 }
@@ -396,21 +440,30 @@ func (a *ArduBDM) hcWriteEEPROM(e *ECU, img []byte, prog progressFn) error {
 }
 
 // hcSums has the target checksum its flash, one s1<<16|s2 per KiB, lowest page first.
+// On the SRS srsflash.bin has to be running already.
 func (a *ArduBDM) hcSums(e *ECU) ([]uint32, error) {
 	n := e.FlashSize / arduLoad
-	if err := a.hcLoad(hcSumDrv, hcSumDriver); err != nil {
-		return nil, err
+	out := uint16(hcSumOut)
+	if e.Name == srsName {
+		out = srsSums
+		if err := a.srsCmd(srsSumsCmd, hcFirstPage(e), 0, hcSumRun); err != nil {
+			return nil, fmt.Errorf("flash checksums: %w", err)
+		}
+	} else {
+		if err := a.hcLoad(hcSumDrv, hcSumDriver); err != nil {
+			return nil, err
+		}
+		if _, err := a.batch([]req{
+			hcReg(4, uint16(e.FlashSize/hcPage)<<8|uint16(hcFirstPage(e))), hcReg(6, hcSumOut),
+			hcReg(7, hcSP), hcReg(3, hcSumDrv), {frame(grpHCS12, 'g', ""), 0},
+		}); err != nil {
+			return nil, err
+		}
+		if err := a.hcWait(hcSumRun); err != nil {
+			return nil, fmt.Errorf("flash checksums: %w", err)
+		}
 	}
-	if _, err := a.batch([]req{
-		hcReg(4, uint16(e.FlashSize/hcPage)<<8|uint16(hcFirstPage(e))), hcReg(6, hcSumOut),
-		hcReg(7, hcSP), hcReg(3, hcSumDrv), {frame(grpHCS12, 'g', ""), 0},
-	}); err != nil {
-		return nil, err
-	}
-	if err := a.hcWait(hcSumRun); err != nil {
-		return nil, fmt.Errorf("flash checksums: %w", err)
-	}
-	raw, err := a.hcBlock(hcSumOut, 4*n)
+	raw, err := a.hcBlock(out, 4*n)
 	if err != nil {
 		return nil, err
 	}

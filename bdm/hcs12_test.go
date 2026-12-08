@@ -127,8 +127,43 @@ func TestHCS12ReadSRS(t *testing.T) {
 	if buf.Len() != 0x20000 || buf.Bytes()[0x1FFFF] != 7 {
 		t.Fatalf("read %d bytes", buf.Len())
 	}
-	if err := a.WriteFlash(e, buf.Bytes(), false, func(uint32) {}); err == nil || !strings.Contains(err.Error(), "read only") {
-		t.Fatalf("write: %v", err)
+}
+
+func TestHCS12SRSWriteFlash(t *testing.T) {
+	e := ecuByName(srsName)
+	img := bytes.Repeat([]byte{0x5A}, int(e.FlashSize))
+	want := hcSumBlocks(img)
+	sums := func(s []uint32) string {
+		b := make([]byte, 4*len(s))
+		for i, v := range s {
+			binary.BigEndian.PutUint32(b[4*i:], v)
+		}
+		return strings.Repeat("\r", 4) + "5A\r\n\r" + string(b) + "\r"
+	}
+	before := append([]uint32(nil), want...)
+	before[0x41]++ // page 3C, 8400
+
+	f := &fakePort{}
+	srsEnterReplies(f, "80")
+	f.in.WriteString(sums(before))
+	f.in.WriteString("\r" + strings.Repeat("\r", 4) + "5A\r\n\r") // load, command, done
+	f.in.WriteString(sums(want))
+	a := &ArduBDM{p: f, tmo: time.Second}
+	if err := a.WriteFlash(e, img, false, func(uint32) {}); err != nil {
+		t.Fatal(err)
+	}
+	sent := f.out.String()
+	for _, want := range []string{
+		"hs\rhL18000128\r" + string(srsFlash) + "hA31800\rhg\rhxFF01\r",
+		"hB140000\rhB140338\rhW14040000\rhB140201\rhb1400\rhD08000200\r",
+		"hL04000400\r" + string(img[:0x400]) + "hB140000\rhB14033C\rhW14048400\rhB140202\rhb1400\r",
+	} {
+		if !strings.Contains(sent, want) {
+			t.Fatalf("sent stream is missing %q", want[:min(len(want), 60)])
+		}
+	}
+	if strings.Count(sent, "hB140202") != 1 || f.in.Len() != 0 {
+		t.Fatalf("programmed %d KiB, %d reply bytes left", strings.Count(sent, "hB140202"), f.in.Len())
 	}
 }
 
