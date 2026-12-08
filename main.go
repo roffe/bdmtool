@@ -24,8 +24,23 @@ import (
 
 func main() {
 	shot := flag.String("screenshot", "", "write a PNG of the main window to this path and exit")
+	port := flag.String("port", "", "command line: the ArduBDM's serial port")
+	adapter := flag.String("adapter", "", "command line: CombiAdapter, USB BDM, USB BDM MkII or bdmtoy (not needed with -port)")
+	ecu := flag.String("ecu", "", "command line: ECU type as in the window's list, or a unique part of it (\"sid\", \"trionic 7\")")
 	server := flag.Bool("server", false, "listen on "+bdm.ShareAddr+" for other programs (ardubdm's bdmcmd.py) to reset the target or borrow the adapter")
+	flag.Usage = func() {
+		fmt.Fprintf(flag.CommandLine.Output(), "Usage: %s                     opens the window\n       %s [flags] op [file] ...  runs ops without it\n\n", os.Args[0], os.Args[0])
+		flag.PrintDefaults()
+		fmt.Fprintln(flag.CommandLine.Output(), "\n"+bdm.CLIOps)
+	}
 	flag.Parse()
+	if flag.NArg() > 0 {
+		if err := bdm.Run(*adapter, *port, *ecu, flag.Args()); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	a := fyneapp.NewWithID("com.roffe.bdmtool")
 	meta := a.Metadata()
 	title := fmt.Sprintf("BDM tool %s build %d", meta.Version, meta.Build)

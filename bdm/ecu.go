@@ -156,6 +156,12 @@ var ECUs = []ECU{
 	// maps: the 68331's TPU RAM would land on top of that SRAM at 0x100000.
 	{"MC68331", "29f400", 0x0, 0x40000, 0x100000, 0x40000, false, prepCandi, 0x100000, nil},
 	{"Volvo CEM", "28f400", 0x0, 0x80000, 0xf00000, 0xffff, false, prepT5, 0, nil},
+	// MC9S12DJ256B, ArduBDM only: 256 KiB paged flash (pages 30-3F, 30
+	// first in the file) and the 4 KiB EEPROM, mapped at 0x4000, in the SRAM slot.
+	{"Saab SID (HCS12)", "hcs12", 0x0, 0x40000, 0x4000, 0x1000, false, nil, 0, nil},
+	// MC9S12DT128 family, read only: 128 KiB (pages 38-3F). Its EEPROM is the board's
+	// 4 KiB 95320 (srsRead95320); the HCS12's own, unused, maps at 0x2000.
+	{srsName, "hcs12", 0x0, 0x20000, 0x2000, 0x1000, false, nil, 0, nil},
 }
 
 // mirror repeats a smaller image to fill size, as bdmtoy does: a T5.2 fitted

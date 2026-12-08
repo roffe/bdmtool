@@ -28,6 +28,8 @@ Reads and writes SAAB Trionic (and Volvo CEM) ECU flash and SRAM over BDM
 - Trionic 8 MCP (MC68F375 coprocessor, ardubdm only)
 - MC68331
 - Volvo CEM
+- Saab SID (HCS12), ArduBDM only
+- Saab SRS 12771237 (HCS12), ArduBDM only, flash read only
 
 ### MC68331
 
@@ -50,6 +52,82 @@ here as `cpu32cmfi.bin`). That driver is why the MCP works on ardubdm only;
 the CombiAdapter and USB BDM program flash in their own firmware and refuse
 this ECU. Not yet bench-verified.
 
+### Saab SID (HCS12)
+
+The 9-5 MY04-05 SID's MC9S12DJ256B (part 2761131), not CPU32. Needs an
+ArduBDM on firmware 1.5 or later and the HCS12 cable from the ardubdm README
+(`h` HCS12): BKGD on header pin 8, RESET 7, VDD 9, GND 3/5, pins 4 and 6
+bridged in the plug. Keep it on the SID only: CPU32 commands go out on BKGD
+through that cable, so with this ECU type selected Reset, Stop and Identify
+send HCS12 commands or nothing.
+
+- Flash is the 256 KiB paged flash, pages 30-3F, page 30 first in the file
+  (the same layout as bdmtoy and the wire dumps). Read takes about 35 s.
+- The SRAM buttons read and write the 4 KiB EEPROM (`eeprom.bin`) and are
+  called EEPROM while the SID is selected.
+- Write first has the SID checksum every KiB of its flash (`hcs12sum.bin`,
+  `driver/hcs12sum.s` in the ardubdm repo, under a second) and loads only the
+  KiBs whose sums differ from the file, then checks the sums again instead of
+  reading everything back. Moving data over BDM is the slow part (about
+  7 KB/s), so a small change takes seconds where loading and reading back the
+  whole 256 KiB took over a minute. The KiBs that do go across are programmed
+  by bdmtoy's HCS12 RAM drivers (`hcs12flash.bin`, `hcs12eeprom.bin`, from
+  bdmtoy's `host/core/targets/drivers/hcs12`), which also compare each sector
+  and erase and program only the ones that differ. Erase before writing
+  is ignored, and Erase on its own is refused: a blank HCS12 flash comes up
+  secured on the next reset.
+- Write refuses a file whose security byte (FF0F, the last page) has SEC bits
+  other than 10. That image would come up secured: BDM shut out until flash and
+  EEPROM are mass erased. Stock SIDs have FE there (unsecured, no backdoor
+  key) and FF in the protection bytes FF0A-FF0D (nothing protected).
+- Every operation resets the SID into special single-chip mode, halted in
+  BDM. Its BDM answers no SYNC, so the BDM clock is fixed at 2.097 MHz
+  (4.194 MHz crystal, PLL off); the flash and EEPROM clock is 168 kHz.
+
+Bench-tested with the `h` commands by hand on a SID (reads, RAM, EEPROM
+program and erase). BDM Tool's read of flash and EEPROM is bench-verified
+(2026-12-05: flash 33 s, both match earlier dumps). Writing back the
+identical image ran the flash driver over every sector in 39 s and left the
+flash unchanged. A write that changed three sectors took 40 s and read back
+identical.
+
+### Saab SRS 12771237 (HCS12)
+
+The NG 9-3 airbag module (2006-2009): an MC9S12DT128 family part
+(SC101164CPVL, mask 1L59W), 128 KB flash in pages 38-3F and a 2 KB EEPROM.
+Same ArduBDM and cable as the SID, wired to pins 23 (BKGD), 42 (RESET),
+41 (VDDR) and 40 (VSSR) of the 112-pin LQFP.
+
+- The board resets a CPU that sits halted in BDM about 140 ms after RESET
+  goes high: it wants a 1 MHz clock on PP5 and 20 us low pulses on PT4. So
+  right after the reset into BDM BDM Tool starts a 47-byte RAM stub at 1000
+  that does just that (`srskick.bin`, from the ardubdm repo's
+  `driver/srskick.s`) and reads with hardware commands while it runs. Stop
+  does the same, so the CPU stays put instead of being reset.
+- The board also holds RESET low for 0.7-0.9 s after every reset pulse,
+  which needs ArduBDM firmware that waits up to 1.5 s for it.
+- The EEPROM buttons and `read-sram` read the board's 95320 (4 KB SPI
+  EEPROM on SPI1, CS on PP3), where the software keeps its data; the HCS12's
+  own 2 KB EEPROM is blank and never switched on. A 168-byte RAM program
+  (`srs95320.bin`, from the ardubdm repo's `driver/srs95320.s`) reads it the
+  way the firmware does and keeps the watchdog fed while it does, with a PT4
+  pulse every 1000 us off the timer like the firmware's 1 ms tick. Pulses
+  spaced by a byte count got it reset.
+- The EEPROM write buttons and `write-sram` write a 4 KB image to the
+  95320: a 233-byte RAM program (`srs95320w.bin`, `driver/srs95320w.s`)
+  feeds the watchdog while the image is loaded into RAM, then programs it
+  like the firmware does (WREN, `02` + address + a 32-byte page, RDSR
+  until the write cycle ends). BDM Tool then reads it back and compares.
+- The software updates the 95320 while it runs (counters), so two dumps
+  taken with the module running in between differ in a few bytes.
+- Flash Write and Erase are refused: the RAM drivers would have to feed
+  the watchdog too, and the SID's driver addresses aren't RAM on this part.
+
+Bench-verified 2026-12-07: flash in 32 s, identical to a separate dump made
+with the stub by hand; the 95320 in 2 s, two reads identical; a 95320 write
+in 4.7 s with verify, after which the module's software loaded its
+configuration from it instead of its defaults; Stop leaves the stub running.
+
 ## Build and run
 
 Requires Go and libusb-1.0 development headers (CombiAdapter, USB BDM and bdmtoy use libusb). On Linux the Fyne/GLFW build also needs the X11 and Wayland development headers (`xorg-dev libwayland-dev libxkbcommon-dev` on Debian/Ubuntu); build with `-tags=x11` or `-tags=wayland` to compile only one backend.
@@ -64,6 +142,23 @@ To regenerate the screenshot above (renders offscreen, no display needed):
 ```sh
 ./bdmtool -screenshot screenshot.png
 ```
+
+## Command line
+
+With operations after the flags it runs them without opening the window, in order on one
+connection, with progress on stderr:
+
+```fish
+bdmtool -port /dev/ttyACM0 -ecu sid write sid.bin reset
+bdmtool -adapter CombiAdapter -ecu "trionic 7" read t7.bin
+bdmtool -h                   # flags and the operations
+```
+
+`-port` alone means an ArduBDM; the other adapters are picked with `-adapter`. `-ecu` takes the
+type from the window's list, without case, or any part of one name that matches only it.
+Operations: `read`, `write`, `verify` (each with a file), `erase`, `read-sram`, `write-sram`
+(the EEPROM on the SID), `info`, `stop`, `reset`. A write does not verify by itself except on the
+SID; add `verify FILE` after it. The Windows release is a windowed app and prints nothing there.
 
 ## Embedding
 
@@ -145,7 +240,7 @@ If you like the software please [donate](https://paypal.me/roffe84) 💕
 
 The Firmware menu flashes the firmware images built into BDM Tool.
 
-- **ArduBDM → 1.4 (latest)** writes the ardubdm firmware to the board on the selected
+- **ArduBDM → 1.5 (latest)** writes the ardubdm firmware to the board on the selected
   serial port.
 - **CombiAdapter → 1.1 (legacy)** / **2.6 (latest)** writes CombiAdapter
   firmware over the adapter's USB bootloader. It takes 10 to 15 seconds and

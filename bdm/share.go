@@ -69,11 +69,17 @@ func (u *UI) shareReset() error {
 	}
 	defer u.busy.Store(false)
 	var c Adapter
-	fyne.DoAndWait(func() { c = u.c })
+	var a *ArduBDM
+	fyne.DoAndWait(func() { c, a = u.c, u.hcs12() })
 	if c == nil {
 		return errors.New("BDM Tool is not connected")
 	}
-	err := c.Reset()
+	var err error
+	if a != nil {
+		err = a.hcReset()
+	} else {
+		err = c.Reset()
+	}
 	fyne.Do(func() {
 		if err != nil {
 			u.logf("Reset from another program failed: %v", err)

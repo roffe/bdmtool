@@ -105,6 +105,9 @@ type UI struct {
 	status      *canvas.Text
 	prog        *widget.ProgressBar
 	ecuSel      *widget.Select
+	sramTitle   *widget.Label
+	sramItem    *fyne.MenuItem
+	menu        *fyne.MainMenu
 	identifyBtn *widget.Button
 	erase       *widget.Check
 	verify      *widget.Check
@@ -144,14 +147,14 @@ func (u *UI) Menu() *fyne.MainMenu {
 	flash := fyne.NewMenuItem("Flash memory", nil)
 	flash.ChildMenu = fyne.NewMenu("",
 		item("Read...", u.readFlash), item("Erase", u.eraseFlash), item("Write...", u.writeFlash))
-	sram := fyne.NewMenuItem("SRAM", nil)
-	sram.ChildMenu = fyne.NewMenu("", item("Read...", u.readSRAM), item("Write...", u.writeSRAM))
+	u.sramItem = fyne.NewMenuItem(u.ramLabel(), nil)
+	u.sramItem.ChildMenu = fyne.NewMenu("", item("Read...", u.readSRAM), item("Write...", u.writeSRAM))
 
-	return fyne.NewMainMenu(
+	u.menu = fyne.NewMainMenu(
 		fyne.NewMenu("File",
 			item("Connect", u.toggleConnect),
 			fyne.NewMenuItemSeparator(),
-			flash, sram,
+			flash, u.sramItem,
 			fyne.NewMenuItemSeparator(),
 			item("Reset", u.resetMCU),
 			item("Stop", u.stopMCU),
@@ -163,6 +166,7 @@ func (u *UI) Menu() *fyne.MainMenu {
 		),
 		fyne.NewMenu("Help", item("About BDM Tool...", u.about)),
 	)
+	return u.menu
 }
 
 func (u *UI) build() fyne.CanvasObject {
@@ -209,8 +213,14 @@ func (u *UI) build() fyne.CanvasObject {
 	for i, e := range ECUs {
 		names[i] = e.Name
 	}
+	u.sramTitle = bold("SRAM")
 	u.ecuSel = widget.NewSelect(names, func(name string) {
 		prefs.SetString("bdmtool.ecu", name)
+		u.sramTitle.SetText(u.ramLabel())
+		if u.sramItem != nil {
+			u.sramItem.Label = u.ramLabel()
+			u.menu.Refresh()
+		}
 	})
 	u.ecuSel.PlaceHolder = " "
 	u.ecuSel.SetSelected(prefs.String("bdmtool.ecu"))
@@ -231,21 +241,21 @@ func (u *UI) build() fyne.CanvasObject {
 	u.logScroll = container.NewScroll(u.logLabel)
 	u.logScroll.SetMinSize(fyne.NewSize(0, 70))
 
-	flash := group("Flash memory", container.NewGridWithColumns(3,
+	flash := group(bold("Flash memory"), container.NewGridWithColumns(3,
 		u.opButton("Read", "readflash", u.readFlash),
 		u.opButton("Erase", "eraseflash", u.eraseFlash),
 		u.opButton("Write", "writeflash", u.writeFlash),
 	))
-	sram := group("SRAM", container.NewGridWithColumns(2,
+	sram := group(u.sramTitle, container.NewGridWithColumns(2,
 		u.opButton("Read", "readsram", u.readSRAM),
 		u.opButton("Write", "writesram", u.writeSRAM),
 	))
-	mcu := group("MCU control", container.NewGridWithColumns(2,
+	mcu := group(bold("MCU control"), container.NewGridWithColumns(2,
 		u.opButton("Reset", "reset", u.resetMCU),
 		u.opButton("Stop", "stop", u.stopMCU),
 	))
 
-	ctrl := group("", container.NewGridWithRows(1,
+	ctrl := group(bold(""), container.NewGridWithRows(1,
 		widget.NewButton("Exit", func() {
 			if u.cfg.OnExit != nil {
 				u.cfg.OnExit()
@@ -276,10 +286,12 @@ func (u *UI) build() fyne.CanvasObject {
 }
 
 // group draws a titled panel, the closest Fyne gets to a Win32 group box.
-func group(title string, content fyne.CanvasObject) fyne.CanvasObject {
-	return widget.NewCard("", "", container.NewVBox(
-		widget.NewLabelWithStyle(title, fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
-		content))
+func group(title *widget.Label, content fyne.CanvasObject) fyne.CanvasObject {
+	return widget.NewCard("", "", container.NewVBox(title, content))
+}
+
+func bold(s string) *widget.Label {
+	return widget.NewLabelWithStyle(s, fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
 }
 
 func (u *UI) about() {
@@ -293,11 +305,45 @@ func (u *UI) about() {
 }
 
 func (u *UI) resetMCU() {
-	u.run("Reset MCU", 1, func(progressFn) error { return u.c.Reset() })
+	a := u.hcs12()
+	u.run("Reset MCU", 1, func(progressFn) error {
+		if a != nil {
+			return a.hcReset()
+		}
+		return u.c.Reset()
+	})
 }
 
 func (u *UI) stopMCU() {
-	u.run("Stop MCU", 1, func(progressFn) error { return u.c.Stop() })
+	a := u.hcs12()
+	var e *ECU
+	if a != nil {
+		e = &ECUs[u.ecuSel.SelectedIndex()]
+	}
+	u.run("Stop MCU", 1, func(progressFn) error {
+		if a != nil {
+			return a.hcStop(e)
+		}
+		return u.c.Stop()
+	})
+}
+
+// hcs12 is the connected ArduBDM when an HCS12 target is selected. Those
+// must never see CPU32 commands: the HCS12 cable puts them onto BKGD.
+func (u *UI) hcs12() *ArduBDM {
+	if i := u.ecuSel.SelectedIndex(); i < 0 || !ECUs[i].hcs12() {
+		return nil
+	}
+	a, _ := u.c.(*ArduBDM)
+	return a
+}
+
+// ramLabel names what the SRAM buttons reach on the selected ECU.
+func (u *UI) ramLabel() string {
+	if i := u.ecuSel.SelectedIndex(); i >= 0 && ECUs[i].hcs12() {
+		return "EEPROM"
+	}
+	return "SRAM"
 }
 
 func (u *UI) opButton(label, iconName string, tapped func()) *widget.Button {
@@ -399,6 +445,10 @@ func (u *UI) Disconnect() {
 
 // identify asks the adapter which ECU is attached and selects it.
 func (u *UI) identify() {
+	if u.hcs12() != nil {
+		dialog.ShowInformation("BDM Tool", "Identify only reads CPU32 ECUs. If this is not an HCS12 ECU, pick another ECU type first.", u.win)
+		return
+	}
 	id, ok := u.c.(Identifier)
 	if !ok {
 		dialog.ShowInformation("BDM Tool", "This adapter cannot identify the ECU", u.win)
@@ -428,7 +478,12 @@ func (u *UI) ecu() *ECU {
 		dialog.ShowInformation("BDM Tool", "ECU type not selected", u.win)
 		return nil
 	}
-	return &ECUs[i]
+	e := &ECUs[i]
+	if _, ardu := u.c.(*ArduBDM); e.hcs12() && u.c != nil && !ardu {
+		dialog.ShowInformation("BDM Tool", e.Name+" needs an ArduBDM", u.win)
+		return nil
+	}
+	return e
 }
 
 // run executes fn on a worker goroutine, feeding the progress bar and
@@ -499,8 +554,12 @@ func (u *UI) readSRAM() {
 	if e == nil {
 		return
 	}
-	u.save("sram.ram", ".ram", func(wc io.WriteCloser) {
-		u.run("Read SRAM", e.SRAMSize, func(p progressFn) error {
+	name, ext := "sram.ram", ".ram"
+	if e.hcs12() {
+		name, ext = "eeprom.bin", ".bin"
+	}
+	u.save(name, ext, func(wc io.WriteCloser) {
+		u.run("Read "+u.ramLabel(), e.SRAMSize, func(p progressFn) error {
 			defer wc.Close()
 			bw := bufio.NewWriter(wc)
 			if err := u.c.ReadSRAM(e, bw, p); err != nil {
@@ -516,8 +575,12 @@ func (u *UI) writeSRAM() {
 	if e == nil {
 		return
 	}
-	u.open(".ram", func(snap []byte) {
-		u.run("Write SRAM", e.SRAMSize, func(p progressFn) error {
+	ext := ".ram"
+	if e.hcs12() {
+		ext = ".bin"
+	}
+	u.open(ext, func(snap []byte) {
+		u.run("Write "+u.ramLabel(), e.SRAMSize, func(p progressFn) error {
 			return u.c.WriteSRAM(e, snap, p)
 		})
 	})
@@ -577,7 +640,7 @@ func (u *UI) writeFlash() {
 
 // confirmWrite fits bin to e's flash, asks, then writes and verifies.
 func (u *UI) confirmWrite(e *ECU, bin []byte) {
-	if m := mirror(bin, e.FlashSize); len(m) != len(bin) {
+	if m := mirror(bin, e.FlashSize); len(m) != len(bin) && !e.hcs12() {
 		u.logf("File is %d bytes, repeated %dx to fill %s flash", len(bin), len(m)/len(bin), e.Name)
 		bin = m
 	}

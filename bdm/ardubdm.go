@@ -335,7 +335,12 @@ func unhex16(s []byte) uint16 {
 
 // block reads n bytes at addr with one block dump.
 func (a *ArduBDM) block(addr, n uint32) ([]byte, error) {
-	if err := a.write(frame(grpMemory, cmdBlockRead, fmt.Sprintf("%s%04X", hex32(addr), n))); err != nil {
+	return a.rawBlock(frame(grpMemory, cmdBlockRead, fmt.Sprintf("%s%04X", hex32(addr), n)), n)
+}
+
+// rawBlock sends a block dump command f and reads its n bytes.
+func (a *ArduBDM) rawBlock(f []byte, n uint32) ([]byte, error) {
+	if err := a.write(f); err != nil {
 		return nil, err
 	}
 	data, err := a.read(int(n) + 1)
@@ -374,10 +379,16 @@ func (a *ArduBDM) dump(addr, size uint32, w io.Writer, prog progressFn) error {
 
 // load block-writes data to addr.
 func (a *ArduBDM) load(addr uint32, data []byte, prog progressFn) error {
+	return a.loadWith(addr, data, prog, func(addr uint32, n int) []byte {
+		return frame(grpMemory, cmdBlockWrite, fmt.Sprintf("%s%04X", hex32(addr), n))
+	})
+}
+
+// loadWith block-writes data to addr, framing each block with f.
+func (a *ArduBDM) loadWith(addr uint32, data []byte, prog progressFn, f func(addr uint32, n int) []byte) error {
 	for done := 0; done < len(data); {
 		n := min(arduLoad, len(data)-done)
-		f := frame(grpMemory, cmdBlockWrite, fmt.Sprintf("%s%04X", hex32(addr+uint32(done)), n))
-		if err := a.write(append(f, data[done:done+n]...)); err != nil {
+		if err := a.write(append(f(addr+uint32(done), n), data[done:done+n]...)); err != nil {
 			return err
 		}
 		if _, err := a.response(0); err != nil {
@@ -538,6 +549,9 @@ func (a *ArduBDM) enterSRAM(e *ECU) error {
 // =====================
 
 func (a *ArduBDM) ReadFlash(e *ECU, w io.Writer, prog progressFn) error {
+	if e.hcs12() {
+		return a.hcReadFlash(e, w, prog)
+	}
 	if err := a.enterBDM(e); err != nil {
 		return err
 	}
@@ -548,6 +562,9 @@ func (a *ArduBDM) ReadFlash(e *ECU, w io.Writer, prog progressFn) error {
 }
 
 func (a *ArduBDM) ReadSRAM(e *ECU, w io.Writer, prog progressFn) error {
+	if e.hcs12() {
+		return a.hcReadEEPROM(e, w, prog)
+	}
 	if err := a.enterSRAM(e); err != nil {
 		return err
 	}
@@ -555,6 +572,9 @@ func (a *ArduBDM) ReadSRAM(e *ECU, w io.Writer, prog progressFn) error {
 }
 
 func (a *ArduBDM) WriteSRAM(e *ECU, snap []byte, prog progressFn) error {
+	if e.hcs12() {
+		return a.hcWriteEEPROM(e, snap, prog)
+	}
 	if uint32(len(snap)) != sramBytes(e) {
 		return fmt.Errorf("snapshot is %d bytes, %s SRAM is %d", len(snap), e.Name, sramBytes(e))
 	}
@@ -591,6 +611,9 @@ func (f *flasher) algo(e *ECU) (flashAlgo, error) {
 }
 
 func (a *ArduBDM) EraseFlash(e *ECU, prog progressFn) error {
+	if e.hcs12() {
+		return errors.New("HCS12 flash is not erased on its own: Write erases only the sectors it changes, and a blank flash comes up secured")
+	}
 	f, err := a.algo(e)
 	if err != nil {
 		return err
@@ -602,6 +625,9 @@ func (a *ArduBDM) EraseFlash(e *ECU, prog progressFn) error {
 }
 
 func (a *ArduBDM) WriteFlash(e *ECU, bin []byte, erase bool, prog progressFn) error {
+	if e.hcs12() {
+		return a.hcWriteFlash(e, bin, prog)
+	}
 	f, err := a.algo(e)
 	if err != nil {
 		return err
