@@ -19,7 +19,7 @@ import (
 func (u *UI) ardubdmMenu() *fyne.MenuItem {
 	m := fyne.NewMenuItem("ArduBDM", nil)
 	m.ChildMenu = fyne.NewMenu("",
-		fyne.NewMenuItem("1.5 (latest)", u.uploadArdubdm),
+		fyne.NewMenuItem("1.6 (latest)", u.uploadArdubdm),
 	)
 	return m
 }

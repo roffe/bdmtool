@@ -59,7 +59,9 @@ ArduBDM on firmware 1.5 or later and the HCS12 cable from the ardubdm README
 (`h` HCS12): BKGD on header pin 8, RESET 7, VDD 9, GND 3/5, pins 4 and 6
 bridged in the plug. Keep it on the SID only: CPU32 commands go out on BKGD
 through that cable, so with this ECU type selected Reset, Stop and Identify
-send HCS12 commands or nothing.
+send HCS12 commands or nothing. On firmware 1.5 an adapter sitting idle
+holds BKGD low and the SID starts halted on its next reset; 1.6 keeps BKGD
+released, so the cable can stay on.
 
 - Flash is the 256 KiB paged flash, pages 30-3F, page 30 first in the file
   (the same layout as bdmtoy and the wire dumps). Read takes about 35 s.
@@ -248,7 +250,7 @@ If you like the software please [donate](https://paypal.me/roffe84) 💕
 
 The Firmware menu flashes the firmware images built into BDM Tool.
 
-- **ArduBDM → 1.5 (latest)** writes the ardubdm firmware to the board on the selected
+- **ArduBDM → 1.6 (latest)** writes the ardubdm firmware to the board on the selected
   serial port.
 - **CombiAdapter → 1.1 (legacy)** / **2.6 (latest)** writes CombiAdapter
   firmware over the adapter's USB bootloader. It takes 10 to 15 seconds and
