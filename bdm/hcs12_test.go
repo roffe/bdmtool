@@ -228,3 +228,66 @@ func TestHCS12SRSWrite95320(t *testing.T) {
 		}
 	}
 }
+
+func siuEnterReplies(f *fakePort) {
+	f.in.WriteString("0105\r\n\r" + "\r" + "03D2\r\n\r" + "\r" + "\r") // av, hf, hs, INITRM, INITEE
+}
+
+func TestHCS12SIUReadEEPROM(t *testing.T) {
+	e := ecuByName(siuName)
+	f := &fakePort{}
+	siuEnterReplies(f)
+	f.in.Write(bytes.Repeat([]byte{0x30}, int(e.SRAMSize)))
+	f.in.WriteByte(termOK)
+	var buf bytes.Buffer
+	a := &ArduBDM{p: f, tmo: time.Second}
+	if err := a.ReadSRAM(e, &buf, func(uint32) {}); err != nil {
+		t.Fatal(err)
+	}
+	if want := "hs\rhB001039\rhB001241\rhD40000800\r"; !strings.Contains(f.out.String(), want) {
+		t.Fatalf("sent %q, missing %q", f.out.String(), want)
+	}
+	if buf.Len() != 0x800 {
+		t.Fatalf("read %d bytes", buf.Len())
+	}
+}
+
+func TestHCS12SIUWriteFlash(t *testing.T) {
+	e := ecuByName(siuName)
+	img := bytes.Repeat([]byte{0x5A}, int(e.FlashSize))
+	want := hcSumBlocks(img)
+	sums := func(s []uint32) string {
+		b := make([]byte, 4*len(s))
+		for i, v := range s {
+			binary.BigEndian.PutUint32(b[4*i:], v)
+		}
+		return "\r" + strings.Repeat("\r", 5) + "C0\r\n\r" + "0001\r\n\r" + string(b) + "\r"
+	}
+	before := append([]uint32(nil), want...)
+	before[0x41]++ // page 3C, 8400
+
+	f := &fakePort{}
+	siuEnterReplies(f)
+	f.in.WriteString(sums(before))
+	f.in.WriteString("\r\r" + "98\r\n\r" + "\r") // clock divider, FSTAT, readback, driver load
+	f.in.WriteString("\r" + strings.Repeat("\r", 7) + "C0\r\n\r" + "0001\r\n\r")
+	f.in.WriteString(sums(want))
+	a := &ArduBDM{p: f, tmo: time.Second}
+	if err := a.WriteFlash(e, img, true, func(uint32) {}); err != nil {
+		t.Fatal(err)
+	}
+	sent := f.out.String()
+	for _, want := range []string{
+		"hs\rhB001039\rhB001241\r",
+		"hA40838\rhA63400\rhA72FF0\rhA32400\rhg\r",
+		"hL20000092\r" + string(hcKibDriver),
+		"hW2FF43000\rhW2FF68400\rhW2FF80400\rhB2FFA3C\rhA72FF0\rhA32000\rhg\r",
+	} {
+		if !strings.Contains(sent, want) {
+			t.Fatalf("sent stream is missing %q", want[:min(len(want), 60)])
+		}
+	}
+	if strings.Contains(sent, string(hcFlashDriver)) || strings.Count(sent, "hW2FF6") != 1 || f.in.Len() != 0 {
+		t.Fatalf("wrong driver or %d KiB programmed, %d reply bytes left", strings.Count(sent, "hW2FF6"), f.in.Len())
+	}
+}

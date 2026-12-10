@@ -19,6 +19,7 @@ const (
 	grpHCS12 = 'h'
 
 	hcPPAGE  = 0x0030
+	hcINITRM = 0x0010
 	hcINITEE = 0x0012
 	hcFCLK   = 0x0100 // FCLKDIV, FSTAT at +5
 	hcECLK   = 0x0110 // ECLKDIV, ESTAT at +5
@@ -59,6 +60,21 @@ var hcEEPROMDriver []byte
 
 //go:embed hcs12sum.bin
 var hcSumDriver []byte
+
+// hcs12kib (ardubdm driver/hcs12kib.s) takes the same parameters as hcs12flash.bin but erases
+// both 512-byte halves of a KiB before programming it, for parts whose sector size isn't known.
+//
+//go:embed hcs12kib.bin
+var hcKibDriver []byte
+
+const siuName = "Saab SIU 12767386 (HCS12)"
+
+// Out of reset the DG128's 8 KiB RAM covers 0000-1FFF, under the SID's driver layout at
+// 2000-3FFF and over an EEPROM mapped below 2000. INITRM 39 moves it to 2000-3FFF, where the
+// SIU's own software keeps it.
+var hcInitRM = map[string]byte{siuName: 0x39}
+
+var hcFlashDrivers = map[string][]byte{siuName: hcKibDriver}
 
 // The SRS board resets a CPU that stops feeding it (PP5 clock, PT4 pulses) about 140 ms
 // after RESET goes high, so instead of sitting halted the target runs this from RAM
@@ -142,7 +158,8 @@ func (a *ArduBDM) hcInit() error {
 }
 
 // hcEnter resets the target into special single-chip mode, halted in BDM or running
-// its keepalive stub, with the EEPROM mapped at e.SRAMAddr (above flash in priority).
+// its keepalive stub, with its RAM where the drivers run and the EEPROM mapped at
+// e.SRAMAddr (above flash in priority).
 func (a *ArduBDM) hcEnter(e *ECU) error {
 	if err := a.hcHalt(); err != nil {
 		return err
@@ -152,7 +169,11 @@ func (a *ArduBDM) hcEnter(e *ECU) error {
 			return err
 		}
 	}
-	_, err := a.batch([]req{hcW8(hcINITEE, byte(e.SRAMAddr>>8)|1)})
+	var reqs []req
+	if rm, ok := hcInitRM[e.Name]; ok {
+		reqs = append(reqs, hcW8(hcINITRM, rm))
+	}
+	_, err := a.batch(append(reqs, hcW8(hcINITEE, byte(e.SRAMAddr>>8)|1)))
 	return err
 }
 
@@ -383,7 +404,11 @@ func (a *ArduBDM) hcWriteFlash(e *ECU, bin []byte, prog progressFn) error {
 	if srs {
 		err = a.srsProgram(bin, offs, at, p)
 	} else {
-		err = a.hcProgram(hcFlashDriver, hcFCLK, bin, offs, hcFlashRun, at, p)
+		drv := hcFlashDriver
+		if d, ok := hcFlashDrivers[e.Name]; ok {
+			drv = d
+		}
+		err = a.hcProgram(drv, hcFCLK, bin, offs, hcFlashRun, at, p)
 	}
 	if err != nil {
 		return err

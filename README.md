@@ -30,6 +30,7 @@ Reads and writes SAAB Trionic (and Volvo CEM) ECU flash and SRAM over BDM
 - Volvo CEM
 - Saab SID (HCS12), ArduBDM only
 - Saab SRS 12771237 (HCS12), ArduBDM only
+- Saab SIU 12767386 (HCS12), ArduBDM only
 
 ### MC68331
 
@@ -137,6 +138,34 @@ configuration from it instead of its defaults; Stop leaves the stub running.
 2026-12-08: writing back the identical flash image took 1.5 s (checksums
 only); a write that changed one KiB (page 3D, B000) took 2.4 s, writing the
 original back another 2.4 s, and a read afterwards matched the original dump.
+
+### Saab SIU 12767386 (HCS12)
+
+The MY06+ 9-5 SIU, the SID's successor without a display, which snaps onto
+the back of the MIU: an MC9S12DG128 (mask 3L40K, DT128 family), 128 KB
+flash in pages 38-3F and a 2 KB EEPROM. Same ArduBDM and cable as the SID,
+wired like the SID too, since it has the same 80-pin QFP: pins 15 (BKGD),
+30 (RESET), 29 (VDDR) and 28 (VSSR).
+
+- Its BDM answers SYNC (2.09 MHz, a 4.19 MHz crystal like the SID's). The
+  board leaves a CPU halted in BDM alone, so no keepalive stub is needed.
+- Out of reset the DG128's 8 KB RAM covers 0000-1FFF, which is not where
+  the SID's drivers run (2000-3FFF) and hides an EEPROM mapped below 2000.
+  So after the reset into BDM, BDM Tool writes INITRM 39 (RAM at 2000-3FFF,
+  where the SIU's own software keeps it) before mapping the EEPROM at 4000.
+- Read, write, EEPROM and the checksum compare work like the SID's. The
+  KiBs that differ are programmed by `hcs12kib.bin` (`driver/hcs12kib.s`
+  in the ardubdm repo) instead of bdmtoy's flash driver: same parameters,
+  but it erases both 512-byte halves of a KiB before programming, so it
+  doesn't depend on the part's sector size. The EEPROM goes through
+  bdmtoy's EEPROM driver.
+
+Bench-verified 2026-12-10 on a 12767386: flash read in 16.6 s and the
+EEPROM in 0.3 s, both identical to earlier dumps made with the `h` commands.
+Writing back the identical flash found 0 of 128 KiB differing (0.5 s), and
+the identical EEPROM took 0.4 s. A test image with one byte changed in the
+empty page 3C wrote in 1.1 s and verified, and so did writing the original
+back. The SIU ran normally afterwards.
 
 ## Build and run
 

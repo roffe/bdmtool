@@ -162,6 +162,9 @@ var ECUs = []ECU{
 	// MC9S12DT128 family: 128 KiB (pages 38-3F). Its EEPROM is the board's
 	// 4 KiB 95320 (srsRead95320); the HCS12's own, unused, maps at 0x2000.
 	{srsName, "hcs12", 0x0, 0x20000, 0x2000, 0x1000, false, nil, 0, nil},
+	// MC9S12DG128 (DT128 family): 128 KiB (pages 38-3F) and the 2 KiB EEPROM at 0x4000,
+	// with the RAM moved to 2000-3FFF first (hcInitRM).
+	{siuName, "hcs12", 0x0, 0x20000, 0x4000, 0x800, false, nil, 0, nil},
 }
 
 // mirror repeats a smaller image to fill size, as bdmtoy does: a T5.2 fitted
