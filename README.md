@@ -279,7 +279,7 @@ If you like the software please [donate](https://paypal.me/roffe84) 💕
 
 The Firmware menu flashes the firmware images built into BDM Tool.
 
-- **ArduBDM → 1.6 (latest)** writes the ardubdm firmware to the board on the selected
+- **ArduBDM → 1.7 (latest)** writes the ardubdm firmware to the board on the selected
   serial port.
 - **CombiAdapter → 1.1 (legacy)** / **2.6 (latest)** writes CombiAdapter
   firmware over the adapter's USB bootloader. It takes 10 to 15 seconds and
