@@ -2,7 +2,7 @@ module github.com/roffe/bdmtool/v3
 
 go 1.27.1
 
-replace fyne.io/fyne/v2 => github.com/roffe/fyne/v2 v2.0.0-20261212174045-97e61d70352c
+replace fyne.io/fyne/v2 => github.com/roffe/fyne/v2 v2.0.0-20261215123803-0556ae8f2f50
 
 require (
 	fyne.io/fyne/v2 v2.8.2-0.20261006204101-016883384852
