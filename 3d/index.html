@@ -17,7 +17,7 @@
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#0e1311;--panel:#151c18;--stage:#111815;--ink:#e2e9e4;--muted:#8f9d94;--line:#2a352e;--accent:#f0a03a;--stripe:#ff6259;--pin:#6fcf97}}
 :root[data-theme="dark"]{color-scheme:dark;--bg:#0e1311;--panel:#151c18;--stage:#111815;--ink:#e2e9e4;--muted:#8f9d94;--line:#2a352e;--accent:#f0a03a;--stripe:#ff6259;--pin:#6fcf97}
 *{box-sizing:border-box}
-body{background:var(--bg);color:var(--ink);font:15px/1.5 var(--body);padding-inline:16px;padding-block:24px 40px}
+body{background:var(--bg);color:var(--ink);font:15px/1.5 var(--body);padding-inline:16px;padding-block:24px}
 .wrap{max-width:1200px;margin:0 auto;display:grid;gap:18px}
 header{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:14px}
 h1{font:700 clamp(30px,4.2vw,44px)/1 var(--display);margin:0;letter-spacing:.005em;text-wrap:balance}
@@ -38,7 +38,11 @@ figure{margin:0;border:1px solid var(--line);border-radius:8px;overflow:hidden;b
 .tag.red{color:var(--stripe);border-color:var(--stripe)}
 .tag.red::after{background:var(--stripe)}
 .tag.dim{color:var(--muted);font-weight:400}
-.pn{translate:-50% -50%;font:600 11px/1 var(--mono);color:var(--accent);text-shadow:0 0 3px var(--stage),0 0 3px var(--stage)}
+.tag.side{translate:calc(-100% - 10px) -50%}
+.tag.side::after{left:100%;top:50%;width:10px;height:1px}
+.tag.below{translate:-50% 10px}
+.tag.below::after{top:-10px}
+.pn{translate:-50% -50%;font:600 12px/1 var(--mono);color:#ffc45e;text-shadow:0 0 2px #000,0 0 3px #000,0 0 4px #000}
 .controls{display:flex;flex-wrap:wrap;align-items:center;gap:10px 18px;padding:10px 14px;border-top:1px solid var(--line);background:var(--panel)}
 .lift{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .lift label{font:600 13px var(--body)}
@@ -75,7 +79,7 @@ dd{margin:0}
   <header>
     <div>
       <h1>Trionic BDM Hookup</h1>
-      <p>Where the ardubdm 10-way IDC plug goes on the ECU. Hold the ECU with the edge connector and heatsink away from you: the CPU sits in the middle and the BDM header just below it, at the near edge. T5 and T7 sit the same way.</p>
+      <p>Where the ArduBDM 10-way IDC plug goes on the ECU. Hold the ECU with the connector away from you: the BDM header is at the near edge, left of the CPU on the T7 and just below it on the T5. The ECUs come without the header, so solder one in first.</p>
     </div>
     <div class="tabs" role="tablist">
       <button role="tab" id="tab-t7" data-k="t7">Trionic 7</button>
@@ -93,8 +97,9 @@ dd{margin:0}
           <output id="liftv" for="lift"></output>
         </div>
         <div class="views">
-          <button id="v-bench">Bench view</button>
-          <button id="v-top">Top view</button>
+          <button data-v="bench">Whole ECU</button>
+          <button data-v="close">Close-up</button>
+          <button data-v="top">Top view</button>
         </div>
         <p class="hint">Drag to orbit, scroll or pinch to zoom, right-drag to pan. Amber lines drop from each plug hole to its pin; red lines mark holes with no pin under them.</p>
       </div>
@@ -108,47 +113,58 @@ dd{margin:0}
 <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/controls/OrbitControls.js"></script>
 <script>
 // Units are mm. x = right, y = up off the board, z = toward you.
-const P = 2.54, ZH = 32, BASE_H = 2.5, PIN_TOP = 8.5, MAX_LIFT = 30;
+const P = 2.54, BASE_H = 2.5, PIN_TOP = 8.5, MAX_LIFT = 30;
 const PLUG = {w: 20.3, d: 9, base: 6.5};
 const RIB_Y = PLUG.base + 0.62, CAP_Y0 = RIB_Y + 0.62, CAP_TOP = CAP_Y0 + 2.4;
 const SIG = {1:'DS',2:'BERR',3:'GND',4:'DSCLK',5:'GND',6:'FREEZE',7:'RESET',8:'DSI',9:'VDD',10:'DSO'};
 // Plug-local hole position [x, z]: pin 1 at -x, odd row on +z, the side the ribbon leaves from.
 const hole = n => [-2*P + P*Math.floor((n-1)/2), n % 2 ? P/2 : -P/2];
 
-// One plug model; each ECU only says how it is turned and shifted. The header pins are
-// placed under the holes, so the pin/hole mapping can't disagree with the plug.
+// One plug model; each ECU only says how it is turned and where hole 1..10's centre lands
+// on the board. The header pins are placed under the holes, so the pin/hole mapping can't
+// disagree with the plug. Boards have the CPU's centre at 0,0; edge = [left, right, far, near].
 const MODELS = {
-  t7: {name:'Trionic 7', pins:[1,2,3,4,5,6,7,8,9,10], rot:0, dx:0,
+  t7: {name:'Trionic 7', pins:[1,2,3,4,5,6,7,8,9,10], rot:0, at:[-24.5, 14.95], base:0xe9dfcf,
+       edge:[-74.3, 80.1, -108, 20.3], tall:36,
        ribbon:'below', stripe:'left', rows:[[2,4,6,8,10],[1,3,5,7,9]], toward:'toward you',
-       facts:[['Header','2 × 5, all ten pins fitted'],['Plug','Goes on pin for pin'],['Red stripe','Left end, over pin 1'],['Ribbon','Leaves toward you, off the near edge']],
-       note:'BERR on pin 2 is wired to the MCU on the T7. The adapter leaves it as an input until a5 asserts it.'},
-  t5: {name:'Trionic 5', pins:[3,4,5,6,7,8,9,10], rot:Math.PI, dx:P/2,
+       facts:[['Where','Near edge, between the flash and the CPU'],['Header','2 × 5 holes, no header from the factory'],['Plug','Goes on pin for pin'],['Red stripe','Left end, over pin 1. The board has a small 1 printed there'],['Ribbon','Leaves toward you, off the near edge']],
+       note:'A 2 × 4 header on pins 3 to 10 is enough. Leave holes 1 and 2 at the left end empty; the plug sits in the same place.'},
+  t5: {name:'Trionic 5', pins:[3,4,5,6,7,8,9,10], rot:Math.PI, at:[-6.1, 23.6], base:0x17181a,
+       edge:[-73, 77.7, -94, 33.5], tall:30,
        ribbon:'above', stripe:'right', rows:[[9,7,5,3,1],[10,8,6,4,2]], toward:'over the CPU',
-       facts:[['Header','2 × 4, pins 3 to 10 only'],['Plug','Same plug, turned half a turn from the T7'],['Red stripe','Right end. Holes 1 and 2 hang past the header, empty'],['Ribbon','Leaves away from you, over the CPU']],
+       facts:[['Where','Near edge, just below the CPU'],['Header','2 × 4 holes, pins 3 to 10 only, no header from the factory'],['Plug','Same plug, turned half a turn from the T7'],['Red stripe','Right end. Holes 1 and 2 hang past the header, empty'],['Ribbon','Leaves away from you, over the CPU']],
        note:'Feed the T5 14 to 15 V on the bench when flashing. It makes its 12 V programming voltage from the supply, and at 12 V in, erase fails.'},
 };
 function toWorld(m, [x, z]) {
   const c = Math.cos(m.rot), s = Math.sin(m.rot);
-  return [x*c + z*s + m.dx, -x*s + z*c + ZH];
+  return [x*c + z*s + m.at[0], -x*s + z*c + m.at[1]];
 }
 
+THREE.ColorManagement.legacyMode = false; // hex colours are sRGB
 const V2 = THREE.Vector2, V3 = THREE.Vector3;
 const stage = document.getElementById('stage'), overlay = document.getElementById('overlay');
 const renderer = new THREE.WebGLRenderer({antialias: true, alpha: true});
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.outputEncoding = THREE.sRGBEncoding;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 stage.prepend(renderer.domElement);
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(35, 4/3, 1, 1000);
+const camera = new THREE.PerspectiveCamera(35, 4/3, 10, 1000);
 const controls = new THREE.OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
 controls.maxPolarAngle = Math.PI * 0.48;
 controls.minDistance = 30;
-controls.maxDistance = 320;
-scene.add(new THREE.HemisphereLight(0xffffff, 0x2c3a31, 0.85));
-const sun = new THREE.DirectionalLight(0xffffff, 0.9);
-sun.position.set(40, 120, 90);
-scene.add(sun);
+controls.maxDistance = 420;
+scene.add(new THREE.HemisphereLight(0xffffff, 0x59645d, .62));
+const sun = new THREE.DirectionalLight(0xfff6e8, 1.0);
+sun.position.set(-70, 150, 60);
+sun.target.position.set(0, 0, -35);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.normalBias = .15;
+Object.assign(sun.shadow.camera, {left:-115, right:115, top:115, bottom:-115, near:20, far:320});
+scene.add(sun, sun.target);
 
 const mat = (color, o = {}) => new THREE.MeshStandardMaterial({color, roughness: .6, ...o});
 function box(w, h, d, m, x, y, z) {
@@ -156,27 +172,268 @@ function box(w, h, d, m, x, y, z) {
   b.position.set(x, y, z);
   return b;
 }
-function chipTex() {
-  const c = document.createElement('canvas'); c.width = c.height = 256;
-  const g = c.getContext('2d');
-  g.fillStyle = '#9c9fa4'; g.textAlign = 'center';
-  g.font = '600 22px sans-serif'; g.fillText('MOTOROLA', 128, 104);
-  g.font = '700 40px sans-serif'; g.fillText('MC68332', 128, 150);
-  const t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding;
-  return t;
+function textPlane(w, d, draw, bg) {
+  const c = document.createElement('canvas'), k = 1024/Math.max(w, d);
+  c.width = w*k; c.height = d*k;
+  const g = c.getContext('2d'); g.scale(k, k); g.translate(w/2, d/2);
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  draw(g);
+  const t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding; t.anisotropy = 8;
+  const p = new THREE.Mesh(new THREE.PlaneGeometry(w, d), mat(0xffffff, {map: t, transparent: !bg, roughness: bg ? .5 : .8}));
+  p.rotation.x = -Math.PI/2; p.receiveShadow = true;
+  return p;
 }
 
-// Parts common to both ECUs (representative, not to scale outside the header area).
-scene.add(box(140, 1.6, 92, mat(0x1d5a3a, {roughness: .55}), 0, -0.8, -6));          // PCB, far edge z=-52, near edge z=40
-scene.add(box(112, 11, 12, mat(0x1e1f22), 0, 5.5, -44));                               // edge connector
-scene.add(box(136, 20, 3, mat(0xb9c0c6, {metalness: .7, roughness: .35}), 0, 10, -50.5)); // heatsink
-scene.add(box(27.6, .3, 27.6, mat(0xc9ccd0, {metalness: .8, roughness: .3}), 0, .35, 10)); // QFP leads
-scene.add(box(24, 3.2, 24, mat(0x232326, {roughness: .8}), 0, 1.9, 10));               // CPU body
-const chipLbl = new THREE.Mesh(new THREE.PlaneGeometry(20, 20), new THREE.MeshBasicMaterial({map: chipTex(), transparent: true}));
-chipLbl.rotation.x = -Math.PI/2; chipLbl.position.set(0, 3.52, 10);
-scene.add(chipLbl);
+// Everything on a board is placed from photos of real ECUs, flattened to mm, so x and z
+// below are positions from the CPU's centre.
+const LEAD = 0xb9bdc0, IC = 0x1b1c1e, GOLD = 0xc98a45, ALU = 0xb4b8b9;
+function makeBoard(m, place) {
+  const group = new THREE.Group(), boxes = [], pads = [], silk = [];
+  const B = (x, z, w, d, h, color, y = 0) => boxes.push([x, y + h/2, z, w, h, d, color]);
+  const add = (mesh, x, y, z) => { mesh.position.set(x, y, z); mesh.castShadow = mesh.receiveShadow = true; group.add(mesh); return mesh; };
+  const b = {
+    B, silk,
+    cyl(x, y, z, r, len, color, axis = 'y', sides = 28) {
+      const c = add(new THREE.Mesh(new THREE.CylinderGeometry(r, r, len, sides), mat(color, {roughness: .45})), x, axis === 'y' ? y + len/2 : y, z);
+      if (axis === 'x') c.rotation.z = Math.PI/2;
+      if (axis === 'z') c.rotation.x = Math.PI/2;
+      return c;
+    },
+    // Box with rounded corners seen from the end (along z) or, standing, from above.
+    round(x, y, z, w, h, d, r, color, up) {
+      const s = new THREE.Shape(), a = w/2 - r, e = (up ? d : h)/2 - r, q = Math.PI/2;
+      s.absarc(a, e, r, 0, q); s.absarc(-a, e, r, q, 2*q); s.absarc(-a, -e, r, 2*q, 3*q); s.absarc(a, -e, r, 3*q, 4*q);
+      const geo = new THREE.ExtrudeGeometry(s, {depth: up ? h : d, bevelEnabled: false, curveSegments: 8});
+      if (up) geo.rotateX(-q); else geo.translate(0, h/2, -d/2);
+      return add(new THREE.Mesh(geo, mat(color, {metalness: .35, roughness: .35})), x, y, z);
+    },
+    text(x, y, z, w, d, lines, {flip, turn = 0, size = 2, color = '#a9abad'} = {}) {
+      const p = textPlane(w, d, g => {
+        g.fillStyle = color; g.font = `600 ${size}px "IBM Plex Mono",monospace`;
+        lines.forEach((l, i) => g.fillText(l, 0, (i - (lines.length - 1)/2)*size*1.3));
+      });
+      p.rotation.z = turn + (flip ? Math.PI : 0); p.position.set(x, y + .02, z); group.add(p);
+    },
+    // Body w x d with nx leads on the near and far sides and nz on the left and right.
+    // foot is how far flat leads reach out; 0 is a J-lead package.
+    chip(x, z, w, d, h, nx, nz, pitch, foot, lead = LEAD) {
+      B(x, z, w, d, h - .1, IC, .1);
+      const t = pitch*(foot ? .45 : .5);
+      for (const [n, along] of [[nx, true], [nz, false]]) for (let i = 0; i < n; i++) for (const s of [-1, 1]) {
+        const o = (i - (n - 1)/2)*pitch, half = (along ? d : w)/2;
+        const put = (from, len, y0, y1) => along ? B(x + o, z + s*(half + from + len/2), t, len, y1 - y0, lead, y0)
+                                                 : B(x + s*(half + from + len/2), z + o, len, t, y1 - y0, lead, y0);
+        if (foot) { put(0, foot*.45, .1, h*.55); put(foot*.45, foot*.55, 0, .2); } else put(0, .4, 0, h*.55);
+        const e = half + (foot || .4);
+        pads.push(along ? [x + o, z + s*e, 0, s] : [x + s*e, z + o, s, 0]);
+      }
+    },
+    so(x, z, n, upright, wide) {
+      const len = n/2*1.27 - .2, w = wide ? 7.5 : 3.9, h = wide ? 2.4 : 1.6;
+      upright ? b.chip(x, z, w, len, h, 0, n/2, 1.27, 1.1) : b.chip(x, z, len, w, h, n/2, 0, 1.27, 1.1);
+    },
+    dip: (x, z, n, upright) => upright ? b.chip(x, z, 6.4, n/2*2.54 - .9, 4, 0, n/2, 2.54, .8) : b.chip(x, z, n/2*2.54 - .9, 6.4, 4, n/2, 0, 2.54, .8),
+    smd(color, w, d, h, ...at) {
+      for (const [x, z] of at) {
+        B(x, z, w, d, h*.92, LEAD);
+        w > d ? B(x, z, w*.62, d*1.04, h, color) : B(x, z, w*1.04, d*.62, h, color);
+      }
+    },
+    dpak(...at) {
+      for (const [x, z] of at) {
+        B(x, z, 6.4, 6, 2.2, IC, .1); B(x, z + 3.4, 6, 1.4, .5, GOLD);
+        for (const s of [-1, 1]) B(x + s*2.3, z - 4.2, 1.3, 2.4, .4, GOLD);
+      }
+    },
+    axial(x, z, r, len, color, axis, span = len + 7) {
+      b.cyl(x, r + .3, z, r, len, color, axis); b.cyl(x, r + .3, z, .4, span, LEAD, axis, 8);
+      for (const s of [-1, 1]) axis === 'x' ? b.cyl(x + s*span/2, 0, z, .4, r + .3, LEAD, 'y', 8) : b.cyl(x, 0, z + s*span/2, .4, r + .3, LEAD, 'y', 8);
+    },
+    crystal(x, z, w, d, label) {
+      b.round(x, 0, z, w, .6, d, Math.min(w, d)/2 - .01, 0x8f9293, true);
+      b.round(x, .6, z, w - .8, 3, d - .8, Math.min(w, d)/2 - .41, 0xc7c9c8, true);
+      if (label) b.text(x, 3.6, z, w - 1, d - 1, [label], {flip: true, size: 1.9, color: '#3a3a3a'});
+    },
+  };
+  const look = place(b);
+  const [l, r, far, near] = m.edge, W = r - l, D = near - far, cx = (l + r)/2, cz = (far + near)/2;
 
-let model, ecu, plug, guides = [], tags = [], pinLabels = [];
+  const inst = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), mat(0xffffff, {roughness: .5}), boxes.length);
+  const M = new THREE.Matrix4(), tint = new THREE.Color();
+  boxes.forEach(([x, y, z, w, h, d, color], i) => {
+    inst.setMatrixAt(i, M.makeScale(w, h, d).setPosition(x, y, z));
+    inst.setColorAt(i, tint.set(color));
+  });
+  inst.castShadow = inst.receiveShadow = true;
+  group.add(inst);
+
+  // The bare board: copper pours, traces from every lead to a via, bus lines, silkscreen.
+  let seed = 7;
+  const rnd = () => (seed = seed*16807 % 2147483647)/2147483647;
+  const pcb = textPlane(W, D, g => {
+    g.translate(-cx, -cz);
+    g.fillStyle = look.mask; g.fillRect(l, far, W, D);
+    g.fillStyle = look.pour;
+    for (const [x, z, w, d] of look.pours) g.fillRect(x, z, w, d);
+    const via = (x, z, r = .55) => {
+      g.fillStyle = look.gap; g.beginPath(); g.arc(x, z, r + .25, 0, 7); g.fill();
+      g.fillStyle = look.via; g.beginPath(); g.arc(x, z, r, 0, 7); g.fill();
+    };
+    g.strokeStyle = look.trace; g.lineWidth = .22; g.lineJoin = 'round';
+    for (const [n, gap, pts] of look.buses) for (let i = 0; i < n; i++) {
+      const o = (i - (n - 1)/2)*gap;
+      g.beginPath();
+      pts.forEach(([x, z], j) => { // each corner moves out along the mean of its two sides' normals
+        const dir = (a, c) => { const h = Math.hypot(c[0] - a[0], c[1] - a[1]); return [(c[0] - a[0])/h, (c[1] - a[1])/h]; };
+        const u = j ? dir(pts[j-1], pts[j]) : dir(pts[0], pts[1]), v = pts[j+1] ? dir(pts[j], pts[j+1]) : u;
+        const k = 1 + u[0]*v[0] + u[1]*v[1];
+        g.lineTo(x - o*(u[1] + v[1])/k, z + o*(u[0] + v[0])/k);
+      });
+      g.stroke();
+    }
+    for (const [x, z, dx, dz] of pads) {
+      if (rnd() < .3) continue;
+      const a = .8 + rnd()*1.6, c = rnd()*1.8, s = rnd() < .5 ? -1 : 1;
+      const ex = x + dx*(a + c) + dz*c*s, ez = z + dz*(a + c) + dx*c*s;
+      g.beginPath(); g.moveTo(x, z); g.lineTo(x + dx*a, z + dz*a); g.lineTo(ex, ez); g.stroke();
+      if (rnd() < .6) via(ex, ez, .4);
+    }
+    for (const n of m.pins) via(...toWorld(m, hole(n)), .85);
+    for (const [x, z, r] of look.holes || []) { g.fillStyle = '#0b0d0c'; g.beginPath(); g.arc(x, z, r, 0, 7); g.fill(); }
+    for (const [text, x, z, size, flip, back] of silk) {
+      g.save(); g.translate(x, z); if (flip) g.rotate(Math.PI);
+      g.font = `600 ${size}px "IBM Plex Mono",monospace`;
+      if (back) { g.fillStyle = '#101211'; g.fillRect(-12, -2.2, 24, 4.4); }
+      g.fillStyle = '#e8ece4'; g.fillText(text, 0, 0); g.restore();
+    }
+  }, true);
+  pcb.position.set(cx, 0, cz);
+  const core = box(W, 1.6, D, mat(look.edge), cx, -.95, cz);
+  core.castShadow = true;
+  group.add(pcb, core);
+  return group;
+}
+
+const BOARDS = {
+  t7(b) {
+    b.chip(0, 0, 28, 28, 3.4, 40, 40, .65, 1.6);
+    b.text(0, 3.4, 0, 24, 10, ['MC68332'], {flip: true, size: 3.4, color: '#85888a'});
+    b.chip(-48.1, 5.4, 28.2, 13.3, 2.6, 22, 0, 1.27, 1.35);
+    b.text(-48.1, 2.6, 5.4, 24, 8, ['29F400', 'FLASH'], {flip: true, size: 2.6, color: '#85888a'});
+    b.chip(57.2, -5.5, 24.2, 24.2, 4.3, 17, 17, 1.27, 0);
+    b.chip(-55.2, -21.4, 16.6, 16.6, 4.2, 11, 11, 1.27, 0);
+    b.chip(-41.7, -43.9, 19.1, 19.1, 4.2, 13, 13, 1.27, 0);
+    b.text(-41.7, 4.2, -43.9, 17, 14, ['A0021-01V10', '51862', 'DELCO 466', 'KOREA'], {flip: true, size: 2.3, color: '#d5d7d8'});
+    b.chip(-27, -16.5, 13.8, 7.6, 2.8, 2, 0, 5, 1);
+    b.text(-27, 2.8, -16.5, 12, 7, ['1629', '16.7772'], {size: 2});
+    b.so(-28.4, -3.6, 14); b.so(31.1, .4, 14); b.so(-36, -26.6, 14); b.so(21, -27.3, 16);
+    b.so(36.9, -27, 16); b.so(48.6, -27.3, 16); b.so(36.5, -42.5, 16); b.so(48.5, -42.5, 16);
+    b.so(38.5, -57, 8); b.so(49, -57, 14); b.so(-25, -55, 8);
+    b.so(67.8, -28, 16, true, true); b.so(-11.5, -51, 28, false, true); b.so(11, -40, 20, false, true);
+    b.dip(15, -68, 16); b.dip(15.5, -58, 16);
+    // pressure sensor and its hose nipple
+    b.round(-15, 2.4, -39, 24, 7, 13, 4, 0x17191b, true);
+    b.B(-19, -39, 11, 9.5, .15, 0xcfd2d6, 9.4);
+    b.text(-19, 9.55, -39, 11, 9.5, ['16238669', '2004'], {turn: -Math.PI/2, size: 1.7, color: '#26304a'});
+    b.cyl(3, 6, -38, 2.1, 14, 0x17191b, 'x'); b.cyl(12, 6, -38, 1.5, 6, 0x17191b, 'x');
+    b.crystal(-69.5, -29.3, 4.6, 11); b.crystal(53.5, 13.3, 11.2, 4.6, '92264');
+    b.axial(-67.2, -.3, 2.5, 9.4, 0x1c1d1f, 'z', 16); b.cyl(-67.2, 2.8, 3, 2.55, 1.4, 0xa8abad, 'z');
+    b.cyl(-69.5, 0, 14.8, 2.6, 7, 0x2434a8); b.cyl(75.5, 0, 14.8, 2.6, 7, 0x2434a8);
+    // tall parts at the far end
+    b.cyl(-33.4, 0, -63, 7.8, 30, 0xe3cf2f); b.cyl(-33.4, 30, -63, 6.6, .3, 0xa9a9a4);
+    b.cyl(47.2, 0, -66, 4.9, 13.5, 0x25211f); b.cyl(47.2, 13.5, -66, 4.2, .2, 0xb9b7b0);
+    for (const [x, z] of [[-48, -61], [30.5, -69]]) b.cyl(x, 6.5, z, 6.3, 3.2, 0xa81320, x < 0 ? 'z' : 'x');
+    b.B(37, -75, 6.5, 7, 9, 0xd9d5cc); b.B(37, -66.5, 6.5, 7, 9, 0xd9d5cc);
+    b.B(-21, -66, 5.8, 8.6, 5, 0xe0ddd3); b.B(76.2, -29, 3.4, 8.4, 6.5, 0xd6cfc4);
+    b.smd(0x26282a, 2.4, 3.4, .7, [1, -51], [5, -51], [10.5, -51], [14, -51], [18, -51], [22, -51], [25.7, -51], [29.4, -51]);
+    b.smd(0xb98a5a, 3.2, 1.8, 1.2, [28.5, -44], [28.5, -41], [28.5, -38], [38.4, -49]);
+    b.smd(0x26282a, 4.6, 2.6, .7, [-25.5, -26.8]); b.smd(0x5d8f35, 2.6, 3.2, 1, [-20.2, -26.6]);
+    b.smd(0x26282a, 1.4, 2, .6, [-15.5, -25.6], [-11.5, -25.6], [-9.3, -25.6], [-7, -25.6], [7.4, -28], [10.2, -27.8]);
+    b.smd(0xb98a5a, 1.4, 2, .9, [12, -23], [15, -21], [18, -21], [21.4, -21], [24.4, -21], [26.6, -21], [-41, -6.6], [13.6, -28]);
+    b.smd(0x9fc4d6, 3.4, 1.8, .7, [24.8, -15.8], [2.5, -46]);
+    b.smd(0x26282a, 3, 1.8, 1, [27, -6.5], [34, -6.5], [24.4, 6.6], [29.6, 7], [29.6, 11], [29.6, 13.6], [-38, -8], [-30, 3.8]);
+    b.smd(0x1f2022, 6, 5, 2.2, [-11.5, -74]); b.smd(0xc7801f, 5.5, 4.6, 2.6, [-30, -78.5]);
+    // power stages under the clamp bar, bar, heatsinks
+    for (const [x, n] of [[-37, 8], [-4, 15], [35, 15]]) {
+      b.B(x, -84, n*1.9 + 1, 5, 3.4, IC, 1.4);
+      for (let i = 0; i < n; i++) b.B(x + (i - (n - 1)/2)*1.9, -79.6, .8, 4.6, .5, LEAD, 1.6);
+    }
+    b.B(2.2, -91, 120.5, 9, 11, 0xd8cba6, .4); b.B(3, -96.5, 116, 2, 11.6, 0xc98f7f, .4);
+    for (const x of [-52, -24, 17.5, 57]) b.cyl(x, 7.5, -85.6, 3.6, 2.6, 0xaeb1b0, 'z', 6);
+    b.round(3.5, 1, -103, 106, 15, 11, 3, ALU);
+    for (const x of [-42, 47]) { b.cyl(x, 16, -103, 2.2, 5, 0x9da09f); b.cyl(x, 19, -103, 3.2, 2.4, 0xb9bcba); }
+    for (const [x, s] of [[-66.6, 1], [70.3, -1]]) {
+      b.round(x, 1, -66, 17, 20, 40, 3.5, ALU);
+      for (const z of [-79, -66, -53]) b.B(x + s*9.6, z, 2.6, 9.5, 14, 0x1d1e20, 1);
+    }
+    b.B(2.9, -112, 172, 4, 44, 0x9da1a1, -8); b.B(2.9, -109.6, 164, 1, 36, 0x868a8a, -4);
+    b.B(3, -126, 118, 24, 30, 0x1c1e21, -4); b.B(3, -128, 100, 16, 6, 0x25282b, 26);
+    b.silk.push(['1', -29.9, 18.9, 2.2], ['233D969 P8', 49, 17.6, 2.8, true, true], ['U602', -55.5, -4.6, 2, true],
+      ['U601', 17, 16.4, 2, true], ['U605', -49, -9.8, 2, true], ['U503', 70, -19.6, 2, true], ['U604', 40.5, 1, 2, true], ['Y501', 42.5, 13.6, 2, true]);
+    return {
+      mask: '#17602f', pour: '#28823f', gap: '#0d3a1e', trace: '#3f9c57', via: '#c3cbc3', edge: 0x2c6b3f,
+      pours: [[-74.3, -36, 9, 56], [-33, 7, 8, 5], [16, -34, 22, 28], [70, -36, 10.1, 50], [40, 8, 30, 8], [-14, -36, 24, 12], [-32, -12, 12, 6], [-60, -92, 130, 20]],
+      buses: [[7, .55, [[-17, 18.4], [-10, 18.4], [18, 18.4], [24, 12], [24, 7], [38, 7], [43, 2]]], [6, .5, [[-19, 19], [-46, 19]]],
+              [8, .6, [[-14, -20], [-20, -26], [-20, -34]]], [6, .6, [[17, -8], [23, -8], [30, -15], [30, -34]]], [5, .6, [[-33.5, -7], [-31, -9.5], [-19, -9.5]]],
+              [6, .6, [[6, -20], [6, -34], [2, -38], [2, -48]]], [5, .6, [[-62, -11], [-62, -3]]]],
+      holes: [[.3, -26.1, 1.8]],
+    };
+  },
+  t5(b) {
+    b.chip(0, 0, 24.1, 24.1, 3.6, 33, 33, .635, 1.8);
+    for (const x of [-1, 1]) for (const z of [-1, 1]) b.B(x*12.2, z*12.2, 3, 3, 3, IC, .4);
+    b.text(0, 3.6, 0, 22, 11, ['MC68332ACFC16', '0F98R', 'DEMC9631'], {size: 2.3, color: '#c9a184'});
+    for (const [x, z] of [[34.5, -10.4], [34.4, 14.6]]) {
+      b.chip(x, z, 14, 11.5, 3.2, 9, 7, 1.27, 0);
+      b.text(x, 3.2, z, 12, 8, ['28F010', 'FLASH'], {flip: true, size: 2.1, color: '#85888a'});
+    }
+    b.chip(61, 3.8, 16.6, 16.6, 4.2, 11, 11, 1.27, 0);
+    b.chip(-36.8, 8.6, 11.5, 11.5, 4.2, 7, 7, 1.27, 0);
+    b.text(-36.8, 4.2, 8.6, 11, 9, ['TLC546IFN', '68A4HRW'], {flip: true, size: 1.6});
+    b.crystal(65.5, -11.8, 11.2, 4.6, '16.0M');
+    b.B(5, 21.5, 7.8, 4, 2.2, IC, .05); b.B(5, 21.5, 11.6, 3, .6, GOLD); // right next to the header, lower than the plug
+    for (const [x, z, n] of [[-66, 5.5, 14], [-55.3, 5.5, 14], [-39.3, -12.5, 14], [-54.8, -10.5, 8], [-36, -34.5, 14], [-18.5, -29, 14], [-7.3, -29, 14],
+      [10, -29, 14], [20.8, -29, 14], [31.3, -29, 14], [55.8, -35.5, 14], [-19, -44, 14], [-36, -53, 16], [-55.5, -61.5, 8], [-55.5, -50, 8], [-55.5, -69, 8]]) b.so(x, z, n, true);
+    b.dip(-56, -31, 14, true); b.text(-56, 4, -31, 17, 6, ['M9630AB', 'LM1815N'], {turn: -Math.PI/2, size: 2, color: '#d5d7d8'});
+    b.dip(26, -42.5, 16); b.text(26, 4, -42.5, 17, 6, ['CA3262E', 'H9636'], {flip: true, size: 1.7});
+    b.dpak([-.5, -65], [17.5, -65], [29, -65], [41, -65], [-.5, -53], [15.5, -53], [28, -53], [39, -53], [44.5, -36], [44.5, -23]);
+    b.B(1.5, -45.3, 23, 2.2, 5, 0x141516, .5); b.B(1.5, -38.7, 23, 2.2, 5, 0x141516, .5); b.B(47.2, -57, 2.2, 24, 5, 0x141516, .5);
+    b.axial(-34, -61, 1.6, 9, 0xc39a5e, 'x', 17); b.axial(-8, -35.8, 1.6, 9, 0xb06a3c, 'x', 17); b.axial(26.5, -74, 2.6, 8, 0x4b443d, 'x', 18);
+    b.axial(52.6, -59, 2.4, 12, 0xb48a6c, 'z', 16); b.axial(56.7, -58, 1.3, 9, 0xb8a24a, 'z', 14); b.axial(61, -58, 1.3, 9, 0xb8a24a, 'z', 14);
+    b.B(-43.5, -51.5, 4.6, 8, 8, 0x5f93ad); b.B(-29.5, -51.5, 4.6, 8, 8, 0x5f93ad);
+    b.cyl(-7.4, 0, -71.5, 3.2, 12, 0x1b1a1a); b.cyl(-7.4, 12, -71.5, 2.7, .2, 0xb39e87); b.cyl(-29, 0, -72, 3.2, 9, 0xa9744a); b.cyl(-29, 9, -72, 3, 1.5, 0x8a6a58);
+    b.cyl(50, 12.5, -73.5, 10.5, 4, 0xc4141f, 'z', 48);
+    b.smd(0x26282a, 3.2, 1.8, .8, [-1.3, 17.6]); b.smd(0xb98a5a, 2.2, 1.4, .9, [2.9, 18.3], [7.2, 18.3], [6.4, 24.9]);
+    b.smd(0x26282a, 1.4, 2.2, .7, [-59, -15], [-56.5, -15], [-54, -15], [-39.3, -5.3], [-37, -5.3], [-34, -5.3], [-35.5, -2], [-46, -4.7], [-44.7, -.8], [15, 8.2]);
+    b.smd(0xc08a4a, 1.7, 3.4, 1.4, [-42.2, -.6]); b.smd(0xc08a4a, 3, 1.7, 1.4, [-63.2, -17]); b.smd(0x26282a, 1.8, 3.4, 1, [-57, -4.2], [53.2, -27], [56, -27]);
+    b.smd(0x2a2320, 6.5, 4, 2.4, [-64.5, -59.5], [-64.5, -54.5], [-64.5, -49]); b.smd(0xa87a48, 4, 6.5, 2.4, [-49, -71]);
+    b.smd(0x26282a, 5.4, 2.4, 1.6, [-19.3, -55]);
+    // copper-coloured shield: wall, sides with clip fingers, flange with two screws
+    const CU = 0xb8623a, arm = new THREE.Shape([new V2(78, 0), new V2(78, 20), new V2(41, 20), new V2(33, 0)]);
+    b.B(2, -78, 152, 1, 20, CU); b.B(1, -87, 116, 18, 1, CU, 19.5);
+    for (const x of [-74, 77]) {
+      const side = b.round(x, 0, 0, 1, 1, 1, .2, CU);
+      side.geometry = new THREE.ExtrudeGeometry(arm, {depth: 1, bevelEnabled: false}); side.rotation.y = Math.PI/2; side.position.x = x - .5;
+    }
+    for (const x of [-52, 55]) { b.cyl(x, 20, -88, 3, 2, 0xcfc4b6); b.cyl(x, 21.9, -88, 1.4, .2, 0x5a4a40, 'y', 6); }
+    for (const [x, z, s] of [[-72, -73, 1], [74.5, -72, -1], [74.5, -59.5, -1], [74.5, -47, -1]]) {
+      b.B(x, z, 6, 9.5, 5, 0xa98a80, 17); b.B(x + s*4.5, z, 1, 9.5, 14, 0x74584c, 6); b.B(x + s*6.6, z, 3.2, 9.5, 13, 0x1d1e20, 1);
+    }
+    b.B(2.3, -98, 166, 6, 40, 0xa3a7a8, -8);
+    for (const x of [-60, 64]) b.cyl(x, 22, -95, 2.6, 7, 0x17181a, 'z');
+    b.B(4, -114, 118, 26, 28, 0x1c1f24, -4); b.B(6, -116, 100, 16, 7, 0x262a30, 24);
+    return {
+      mask: '#1c2413', pour: '#232c17', gap: '#12180c', trace: '#6d7c3c', via: '#c79a74', edge: 0x39441f,
+      pours: [],
+      buses: [[12, .55, [[-24, -76], [-24, -8], [-20, -4], [-20, 14], [-15, 19]]], [9, .55, [[17, -24], [17, -12], [19.5, -9.5], [19.5, 17], [26, 25.6], [49, 25.6], [53, 21], [53, 16]]],
+              [8, .6, [[48, -70], [48, -20], [46, -16], [46, 18]]], [6, .6, [[70, -70], [70, -30], [74.5, -22], [74.5, 6], [71, 10]]], [8, .6, [[6, -76], [6, -48]]],
+              [7, .6, [[-46, -75], [-46, -20], [-49, -15], [-49, 0]]], [8, .6, [[28, -4], [28, 1], [36, 1], [36, 6]]], [7, .55, [[-4, -14], [-4, -22]]], [6, .6, [[33, -66], [33, -47]]]],
+      holes: [[75, 29.6, 1.3]],
+    };
+  },
+};
+
+let model, board, ecu, plug, guides = [], tags = [], pinLabels = [];
 function tag(text, cls, pos) {
   const el = document.createElement('div');
   el.className = cls; el.textContent = text;
@@ -186,7 +443,9 @@ function tag(text, cls, pos) {
 
 function build(key) {
   const m = model = MODELS[key];
-  if (ecu) scene.remove(ecu); // ponytail: old geometry is left to GC, two models only
+  if (ecu) scene.remove(ecu, board); // ponytail: old header and plug are left to GC, two models only
+  board = m.board ||= makeBoard(m, BOARDS[key]);
+  scene.add(board);
   ecu = new THREE.Group(); scene.add(ecu);
   overlay.textContent = ''; tags = []; pinLabels = []; guides = [];
 
@@ -194,11 +453,11 @@ function build(key) {
   const pins = m.pins.map(n => [n, toWorld(m, hole(n))]);
   const xs = pins.map(p => p[1][0]);
   const x0 = Math.min(...xs) - P/2, x1 = Math.max(...xs) + P/2;
-  ecu.add(box(x1 - x0, BASE_H, 2*P, mat(0x151515), (x0 + x1)/2, BASE_H/2, ZH));
-  const gold = mat(0xd8ad45, {metalness: .85, roughness: .3});
+  ecu.add(box(x1 - x0, BASE_H, 2*P, mat(m.base), (x0 + x1)/2, BASE_H/2, m.at[1]));
+  const gold = mat(0xd8ad45, {metalness: .4, roughness: .35});
   for (const [n, [x, z]] of pins) {
     ecu.add(box(.64, PIN_TOP, .64, gold, x, PIN_TOP/2, z));
-    pinLabels.push(tag(String(n), 'pn', new V3(x, .1, z + Math.sign(z - ZH)*3.9)));
+    pinLabels.push(tag(String(n), 'pn', new V3(x, .1, z + Math.sign(z - m.at[1])*3.9)));
   }
 
   // Plug: body, ribbon clamped under the cap, pin 1 triangle
@@ -227,15 +486,18 @@ function build(key) {
     ecu.add(line); guides.push(line);
   }
 
-  tag('Far edge: connector, heatsink', 'tag dim', new V3(0, 21, -50.5));
-  tag('Near edge, toward you', 'tag dim', new V3(0, 0, 40));
-  tag('Red stripe = hole 1', 'tag red', () => plug.localToWorld(new V3(-5.715, RIB_Y + 3.6, 22)));
+  const mid = (m.edge[0] + m.edge[1])/2;
+  tag('Far edge: connector', 'tag dim', new V3(mid, m.tall, m.edge[2]));
+  tag('Near edge, toward you', 'tag dim below', new V3(mid + 30, 0, m.edge[3]));
+  tag('Red stripe = hole 1', m.stripe === 'left' ? 'tag red side' : 'tag red', () => plug.localToWorld(new V3(-5.715, RIB_Y + 3.6, 22)));
   tag('To adapter, ' + m.toward, 'tag', () => plug.localToWorld(new V3(0, RIB_Y + 22.8, 38)));
   if (key === 't5') tag('Holes 1 and 2: no pins', 'tag red', () => plug.localToWorld(new V3(-8.4, CAP_TOP, 0)));
 
   document.querySelectorAll('.pane').forEach(p => p.classList.toggle('off', p.dataset.k !== key));
   document.querySelectorAll('.tabs button').forEach(b => b.setAttribute('aria-selected', b.dataset.k === key));
+  ecu.traverse(o => { if (o.isMesh) o.castShadow = o.receiveShadow = true; });
   setLift(+liftIn.value);
+  view(shown);
 }
 
 // Both panels share one grid cell, so the page keeps the taller one's height on either tab.
@@ -257,7 +519,7 @@ document.getElementById('panes').innerHTML = Object.entries(MODELS).map(([k, m])
 const liftIn = document.getElementById('lift'), liftOut = document.getElementById('liftv');
 function setLift(v) {
   const y = BASE_H + v*MAX_LIFT;
-  plug.position.set(model.dx, y, ZH);
+  plug.position.set(model.at[0], y, model.at[1]);
   for (const g of guides) {
     const {x, z, to} = g.userData, pos = g.geometry.attributes.position;
     pos.setXYZ(0, x, y, z); pos.setXYZ(1, x, to, z); pos.needsUpdate = true;
@@ -269,13 +531,19 @@ function setLift(v) {
 }
 liftIn.addEventListener('input', () => setLift(+liftIn.value));
 
-const VIEWS = {bench: [[-60, 72, 112], [0, 4, 22]], top: [[0, 165, 23], [0, 0, 22]]};
+// Camera and target, both from the header; the whole-ECU views aim at the board's middle.
+let shown = 'bench';
 function view(k) {
-  const [p, t] = VIEWS[k];
+  shown = k;
+  const [l, r, far, near] = model.edge, [hx, hz] = model.at, mx = (l + r)/2, mz = (far + near)/2;
+  const [p, t] = {
+    bench: [[mx - 45, 150, near + 125], [mx, 4, mz + 10]],
+    close: [[hx - 42, 58, hz + 72], [hx + 4, 6, hz - 4]],
+    top: [[mx, 285, mz + 1], [mx, 0, mz]],
+  }[k];
   camera.position.set(...p); controls.target.set(...t); controls.update();
 }
-document.getElementById('v-bench').onclick = () => view('bench');
-document.getElementById('v-top').onclick = () => view('top');
+document.querySelectorAll('.views button').forEach(b => b.onclick = () => view(b.dataset.v));
 document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => build(b.dataset.k));
 
 function placeTags() {
@@ -293,7 +561,6 @@ new ResizeObserver(() => {
 }).observe(stage);
 
 build(location.hash === '#t5' ? 't5' : 't7');
-view('bench');
 (function loop() {
   requestAnimationFrame(loop);
   controls.update();

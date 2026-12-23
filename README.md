@@ -380,28 +380,42 @@ adapter the plug only fits one way.
 `3d/index.html` is an interactive 3D view of the plug on the T5 and T7
 headers; open it in a browser (it loads three.js from a CDN).
 
-The T7 has the same standard 2x5 header, all ten pins present (BERR on pin 2
-is wired to the MCU), so the plug goes on pin for pin. 
+The ECUs come without the header, so solder one in first.
 
-The T5 has pins 1 and 2 unused, so there one column of plug holes stays empty: **holes 1 and 2, the
+The T7 board has the same standard 2x5 holes, all ten connected (BERR on pin 2
+is wired to the MCU), so the plug goes on pin for pin. A 2x4 header on pins 3 to 10
+is enough: leave holes 1 and 2, at the left end by the printed 1, empty.
+
+The T5 has no holes for pins 1 and 2, so there one column of plug holes stays empty: **holes 1 and 2, the
 column at the red stripe**, and holes 3-10 go on the pins. Numbers below are
 the plug's holes, in parentheses = empty, hanging next to the header.
 
-Hold the ECU with the BDM header side towards you: the big edge connector
-and its heatsink at the far edge, the CPU (the large square chip) near you,
-and the BDM header just below the CPU at the near edge. T5 and T7 look the
-same in this respect.
+Hold the ECU with the BDM header side towards you and the big connector at the
+far edge. The header is at the near edge: just below the CPU (the large square
+chip) on the T5, and to the left of it, next to the flash, on the T7.
 
 ```
    +----------------------------------------------------+
-   |##### edge connector / heatsink (far edge) ##########|
-   |                                                     |
-   |                +-----------+                        |
-   |                |   68332   |                        |
-   |                |    CPU    |                        |
-   |                +-----------+                        |
-   |                 o o o o o                           |
-   |                 o o o o o  <- BDM                   |
+   |############### connector (far edge) ###############|
+   |                                                    |
+   |  Trionic 5         +-----------+                   |
+   |                    |   68332   |                   |
+   |                    |    CPU    |                   |
+   |                    +-----------+                   |
+   |                      o o o o                       |
+   |                      o o o o  <- BDM               |
+   +----------------------------------------------------+
+                   near edge, towards you
+
+   +----------------------------------------------------+
+   |############### connector (far edge) ###############|
+   |                                                    |
+   |  Trionic 7                 +-----------+           |
+   |                            |   68332   |           |
+   |   +---------+              |    CPU    |           |
+   |   |  flash  |              |           |           |
+   |   +---------+  o o o o o   |           |           |
+   |         BDM -> o o o o o   +-----------+           |
    +----------------------------------------------------+
                    near edge, towards you
 ```
