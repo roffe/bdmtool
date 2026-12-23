@@ -4,8 +4,8 @@ Website = "https://roffe.nu/"
 Icon = "icons/app.png"
 Name = "BDMTool"
 ID = "com.roffe.bdmtool"
-Version = "3.0.14"
-Build = 58
+Version = "3.0.15"
+Build = 59
 
 [Migrations]
 fyneDo = true
