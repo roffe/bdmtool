@@ -48,7 +48,9 @@ figure{margin:0;border:1px solid var(--line);border-radius:8px;overflow:hidden;b
 .views button{font:600 13px var(--body);color:var(--ink);background:none;border:1px solid var(--line);border-radius:4px;padding:5px 10px;cursor:pointer}
 .views button:hover{border-color:var(--ink)}
 .hint{flex-basis:100%;margin:0;font-size:12px;color:var(--muted)}
-aside{display:grid;gap:16px;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:18px}
+aside{display:grid;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:18px}
+.pane{grid-area:1/1;display:grid;gap:16px;align-content:start}
+.pane.off{visibility:hidden}
 aside h2{font:700 28px/1 var(--display);margin:0}
 dl{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;margin:0;font-size:14px}
 dt{font:600 11px/1.9 var(--mono);text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
@@ -98,13 +100,7 @@ dd{margin:0}
       </div>
     </figure>
 
-    <aside>
-      <h2 id="pname"></h2>
-      <dl id="facts"></dl>
-      <div class="map" id="map"><div class="ribbon"></div><div class="holes"></div></div>
-      <p class="cap">Plug holes seen from above, ECU held as described, near edge at the bottom. Hole 1 is under the red stripe.</p>
-      <p class="note" id="note"></p>
-    </aside>
+    <aside id="panes"></aside>
   </main>
 </div>
 
@@ -237,23 +233,26 @@ function build(key) {
   tag('To adapter, ' + m.toward, 'tag', () => plug.localToWorld(new V3(0, RIB_Y + 22.8, 38)));
   if (key === 't5') tag('Holes 1 and 2: no pins', 'tag red', () => plug.localToWorld(new V3(-8.4, CAP_TOP, 0)));
 
-  panel(m);
+  document.querySelectorAll('.pane').forEach(p => p.classList.toggle('off', p.dataset.k !== key));
   document.querySelectorAll('.tabs button').forEach(b => b.setAttribute('aria-selected', b.dataset.k === key));
   setLift(+liftIn.value);
 }
 
-function panel(m) {
-  document.getElementById('pname').textContent = m.name;
-  document.getElementById('facts').innerHTML = m.facts.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('');
-  const map = document.getElementById('map');
-  map.className = `map ${m.ribbon} ${m.stripe}`;
-  map.querySelector('.ribbon').textContent = (m.ribbon === 'below' ? '↓' : '↑') + ' ribbon to adapter';
-  map.querySelector('.holes').innerHTML = m.rows.flat().map(n => {
-    const on = m.pins.includes(n);
-    return `<div class="cell${on ? '' : ' empty'}${n === 1 ? ' one' : ''}"><b>${n}</b><small>${on ? SIG[n] : 'no pin'}</small></div>`;
-  }).join('');
-  document.getElementById('note').textContent = m.note;
-}
+// Both panels share one grid cell, so the page keeps the taller one's height on either tab.
+document.getElementById('panes').innerHTML = Object.entries(MODELS).map(([k, m]) => `
+  <div class="pane" data-k="${k}">
+    <h2>${m.name}</h2>
+    <dl>${m.facts.map(([t, v]) => `<dt>${t}</dt><dd>${v}</dd>`).join('')}</dl>
+    <div class="map ${m.ribbon} ${m.stripe}">
+      <div class="ribbon">${m.ribbon === 'below' ? '↓' : '↑'} ribbon to adapter</div>
+      <div class="holes">${m.rows.flat().map(n => {
+        const on = m.pins.includes(n);
+        return `<div class="cell${on ? '' : ' empty'}${n === 1 ? ' one' : ''}"><b>${n}</b><small>${on ? SIG[n] : 'no pin'}</small></div>`;
+      }).join('')}</div>
+    </div>
+    <p class="cap">Plug holes seen from above, ECU held as described, near edge at the bottom. Hole 1 is under the red stripe.</p>
+    <p class="note">${m.note}</p>
+  </div>`).join('');
 
 const liftIn = document.getElementById('lift'), liftOut = document.getElementById('liftv');
 function setLift(v) {
