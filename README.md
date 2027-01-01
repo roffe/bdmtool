@@ -357,6 +357,26 @@ second Identify shows its real configuration rather than the probe's.
 `ARDUBDM_PORT=/dev/ttyACM1 go test -run Hardware -v` runs the same against a
 connected adapter from the command line.
 
+## Pogo pin probe
+
+Tick "Wait for pogo pin probe" when you hold a probe on the pads by hand. Click
+Read, Erase or Write, pick the file and answer the question, then put the probe
+on. The flash operation starts by itself, with a beep, once the ECU has gone into BDM and
+the first 1 KB of flash has read the same for a second. With an ArduBDM nothing
+is sent to the ECU before VDD on pin 9 is over 2.5 V, and the voltage shows in the
+status line. The button you clicked is Cancel while it waits.
+
+If the probe slips there is a low beep and it waits for contact again. A read
+then continues 64 to 128 KB before where it stopped, an erase or write starts over. A
+write is always verified. A long high beep means done, a long low one failed. On
+Linux the sounds need `pw-play`, `paplay` or `aplay`.
+
+A write cancelled after a slip leaves the flash incomplete: write it again
+before using the ECU. A Trionic 5 write stops if the flash chips don't match the
+selected type, since the probe leaves no hand for the question.
+
+SRAM, Identify, Reset and Stop don't wait for the probe.
+
 ## Connecting
 
 The ardubdm PCB has a shrouded 2x5 box header with the standard CPU32 BDM pinout 

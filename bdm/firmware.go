@@ -1,7 +1,6 @@
 package bdm
 
 import (
-	"bufio"
 	"errors"
 	"fmt"
 	"io"
@@ -118,24 +117,20 @@ func (u *UI) CombiDumpWindow() {
 			dialog.ShowError(fmt.Errorf("start and length must be numbers, e.g. 0x0 and 0x4000"), w)
 			return
 		}
-		u.save("combi-flash.bin", ".bin", func(wc io.WriteCloser) {
+		u.save("combi-flash.bin", ".bin", func(path string) {
 			if u.busy.Load() {
-				wc.Close()
 				return
 			}
 			u.Disconnect() // the dump opens the adapter itself
 			u.work("Dump CombiAdapter flash", uint32(n), func(p progressFn) error {
-				defer wc.Close()
 				c, err := Open()
 				if err != nil {
 					return err
 				}
 				defer c.Close()
-				bw := bufio.NewWriter(wc)
-				if err := c.readSelf(uint32(addr), uint32(n), bw, p); err != nil {
-					return err
-				}
-				return bw.Flush()
+				return saveTo(path, func(w io.Writer) error {
+					return c.readSelf(uint32(addr), uint32(n), w, p)
+				})
 			})
 		})
 	})

@@ -413,6 +413,27 @@ func (a *ArduBDM) Version() (major, minor byte, err error) {
 	return byte(unhex16(r) >> 8), byte(unhex16(r)), nil
 }
 
+// VDD is the target's supply voltage at header pin 9.
+func (a *ArduBDM) VDD() (float64, error) {
+	if err := a.write(frame(grpAdapter, 's', "")); err != nil {
+		return 0, err
+	}
+	var line []byte
+	for !bytes.HasSuffix(line, []byte("\r\n\r")) {
+		b, err := a.read(1)
+		if err != nil {
+			return 0, err
+		}
+		if line = append(line, b...); b[0] == termErr || len(line) > 200 {
+			a.drain()
+			return 0, errors.New("no pin status from adapter")
+		}
+	}
+	var v float64
+	_, err := fmt.Sscanf(string(line), "VDD %fV", &v)
+	return v, err
+}
+
 // Stop halts the MCU through BKPT. A CPU that already sat in BDM can be out
 // of frame sync, and the firmware resyncs only after a failed command, so
 // read D0 until a read comes back.
@@ -1258,18 +1279,24 @@ func (a *ArduBDM) setShadow(on bool) error {
 }
 
 // readCMFI dumps the array and then the shadow row, which the image carries as
-// its last 256 bytes -- the layout bdmtoy uses.
+// its last 256 bytes -- the layout bdmtoy uses. e can be a part of the image
+// that starts in the array.
 func (a *ArduBDM) readCMFI(e *ECU, w io.Writer, prog progressFn) error {
 	if err := a.setShadow(false); err != nil {
 		return err
 	}
-	if err := a.dump(e.FlashAddr, cmfiArray, w, prog); err != nil {
+	end := e.FlashAddr + e.FlashSize
+	array := min(end, cmfiArray) - e.FlashAddr
+	if err := a.dump(e.FlashAddr, array, w, prog); err != nil {
 		return err
+	}
+	if end <= cmfiArray {
+		return nil
 	}
 	if err := a.setShadow(true); err != nil {
 		return err
 	}
-	err := a.dump(e.FlashAddr, cmfiShadow, w, func(d uint32) { prog(cmfiArray + d) })
+	err := a.dump(0, end-cmfiArray, w, func(d uint32) { prog(array + d) })
 	if serr := a.setShadow(false); err == nil {
 		err = serr
 	}

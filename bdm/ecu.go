@@ -1,6 +1,9 @@
 package bdm
 
-import "bytes"
+import (
+	"bytes"
+	"strings"
+)
 
 // ECU descriptors and the per-ECU register setup ("prepare") sequences,
 // transcribed from the CombiAdapter .NET driver (caAdapterBase::ECUDescriptors
@@ -166,6 +169,8 @@ var ECUs = []ECU{
 	// with the RAM moved to 2000-3FFF first (hcInitRM).
 	{siuName, "hcs12", 0x0, 0x20000, 0x4000, 0x800, false, nil, 0, nil},
 }
+
+func (e *ECU) trionic5() bool { return strings.HasPrefix(e.Name, "Trionic 5") }
 
 // mirror repeats a smaller image to fill size, as bdmtoy does: a T5.2 fitted
 // with 28F010 chips boots from 0 but runs at 0x60000, two different halves

@@ -125,7 +125,7 @@ var hcKeepalive = map[string][]byte{srsName: srsKick}
 func (e *ECU) hcs12() bool { return e.FlashType == "hcs12" }
 
 // hcFirstPage is the PPAGE of the image's first 16 KiB: flash ends at page 3F.
-func hcFirstPage(e *ECU) byte { return byte(0x40 - e.FlashSize/hcPage) }
+func hcFirstPage(e *ECU) byte { return byte(0x40 - (e.FlashAddr+e.FlashSize)/hcPage) }
 
 func hcW8(addr uint16, v byte) req {
 	return req{frame(grpHCS12, 'B', fmt.Sprintf("%04X%02X", addr, v)), 0}
@@ -261,12 +261,13 @@ func (a *ArduBDM) hcLoad(addr uint16, data []byte) error {
 	})
 }
 
-// hcReadFlash reads the paged flash through the 8000-BFFF window, lowest page first.
+// hcReadFlash reads the paged flash through the 8000-BFFF window, lowest page first,
+// from offset e.FlashAddr (the start of a page) to its end.
 func (a *ArduBDM) hcReadFlash(e *ECU, w io.Writer, prog progressFn) error {
 	if err := a.hcEnter(e); err != nil {
 		return err
 	}
-	for off := uint32(0); off < e.FlashSize; off += arduBlock {
+	for off := e.FlashAddr; off < e.FlashAddr+e.FlashSize; off += arduBlock {
 		if off%hcPage == 0 {
 			if _, err := a.batch([]req{hcW8(hcPPAGE, hcFirstPage(e)+byte(off/hcPage))}); err != nil {
 				return err
@@ -279,7 +280,7 @@ func (a *ArduBDM) hcReadFlash(e *ECU, w io.Writer, prog progressFn) error {
 		if _, err := w.Write(data); err != nil {
 			return err
 		}
-		prog(off + arduBlock)
+		prog(off - e.FlashAddr + arduBlock)
 	}
 	return nil
 }

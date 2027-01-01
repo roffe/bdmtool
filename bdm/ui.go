@@ -7,6 +7,7 @@ package bdm
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -111,6 +112,10 @@ type UI struct {
 	identifyBtn *widget.Button
 	erase       *widget.Check
 	verify      *widget.Check
+	probe       *widget.Check
+	readBtn     *widget.Button
+	eraseBtn    *widget.Button
+	writeBtn    *widget.Button
 	connectBtn  *widget.Button
 	ops         []*widget.Button
 
@@ -231,6 +236,7 @@ func (u *UI) build() fyne.CanvasObject {
 	u.erase = widget.NewCheck("Erase before writing", nil)
 	u.erase.SetChecked(true)
 	u.verify = widget.NewCheck("Verify after writing", nil)
+	u.probe = widget.NewCheck("Wait for pogo pin probe", nil)
 
 	u.logLabel = widget.NewLabel("")
 	u.logLabel.Selectable = true
@@ -241,11 +247,10 @@ func (u *UI) build() fyne.CanvasObject {
 	u.logScroll = container.NewScroll(u.logLabel)
 	u.logScroll.SetMinSize(fyne.NewSize(0, 70))
 
-	flash := group(bold("Flash memory"), container.NewGridWithColumns(3,
-		u.opButton("Read", "readflash", u.readFlash),
-		u.opButton("Erase", "eraseflash", u.eraseFlash),
-		u.opButton("Write", "writeflash", u.writeFlash),
-	))
+	u.readBtn = u.opButton("Read", "readflash", u.readFlash)
+	u.eraseBtn = u.opButton("Erase", "eraseflash", u.eraseFlash)
+	u.writeBtn = u.opButton("Write", "writeflash", u.writeFlash)
+	flash := group(bold("Flash memory"), container.NewGridWithColumns(3, u.readBtn, u.eraseBtn, u.writeBtn))
 	sram := group(u.sramTitle, container.NewGridWithColumns(2,
 		u.opButton("Read", "readsram", u.readSRAM),
 		u.opButton("Write", "writesram", u.writeSRAM),
@@ -268,7 +273,7 @@ func (u *UI) build() fyne.CanvasObject {
 	head := container.NewVBox(
 		container.NewBorder(nil, nil, widget.NewLabel("Adapter:"), u.connectBtn, u.adapterSel),
 		u.portRow,
-		container.NewPadded(u.adapter),
+		container.NewBorder(nil, nil, nil, u.probe, container.NewPadded(u.adapter)),
 		widget.NewSeparator(),
 		u.identifyBtn,
 		container.NewBorder(nil, nil, widget.NewLabel("ECU type:"), nil, u.ecuSel),
@@ -483,6 +488,10 @@ func (u *UI) ecu() *ECU {
 		dialog.ShowInformation("BDM Tool", e.Name+" needs an ArduBDM", u.win)
 		return nil
 	}
+	if _, ardu := u.c.(*ArduBDM); e.FlashType == "cmfi" && u.c != nil && !ardu {
+		dialog.ShowInformation("BDM Tool", e.Name+" needs an ArduBDM", u.win)
+		return nil
+	}
 	return e
 }
 
@@ -520,6 +529,11 @@ func (u *UI) work(name string, total uint32, fn func(progressFn) error) {
 			u.busy.Store(false)
 			u.setOps(u.c != nil)
 			u.prog.SetValue(0)
+			if errors.Is(err, errProbeCancelled) {
+				setText(u.status, "Idle")
+				u.logf("%s: %v", name, err)
+				return
+			}
 			if err != nil {
 				setText(u.status, "Failed")
 				u.logf("%s failed: %v", name, err)
@@ -532,19 +546,57 @@ func (u *UI) work(name string, total uint32, fn func(progressFn) error) {
 	}()
 }
 
+// probed runs fn with a probe that waits for contact. btn cancels the waiting,
+// and sounds tell how it goes: both eyes are on the probe.
+func (u *UI) probed(btn *widget.Button, name string, e *ECU, fn func(*probe, progressFn) error) {
+	label, tapped := btn.Text, btn.OnTapped
+	c := u.c
+	u.run(name, e.FlashSize, func(p progressFn) error {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		waiting := func(on bool) {
+			fyne.Do(func() {
+				if on {
+					btn.OnTapped = cancel
+					btn.SetText("Cancel")
+				} else {
+					btn.OnTapped = tapped
+					btn.SetText(label)
+				}
+			})
+		}
+		err := fn(&probe{c: c, e: e, name: name, ctx: ctx, waiting: waiting}, p)
+		switch {
+		case err == nil:
+			beep(beepDone)
+		case !errors.Is(err, errProbeCancelled):
+			beep(beepFail)
+		}
+		return err
+	})
+}
+
 func (u *UI) readFlash() {
 	e := u.ecu()
 	if e == nil {
 		return
 	}
-	u.save("flash.bin", ".bin", func(wc io.WriteCloser) {
+	u.save("flash.bin", ".bin", func(path string) {
+		if u.probe.Checked {
+			u.probed(u.readBtn, "Read flash", e, func(pr *probe, p progressFn) error {
+				return saveTo(path, func(w io.Writer) error {
+					data, err := pr.read(p)
+					if err != nil {
+						return err
+					}
+					_, err = w.Write(data)
+					return err
+				})
+			})
+			return
+		}
 		u.run("Read flash", e.FlashSize, func(p progressFn) error {
-			defer wc.Close()
-			bw := bufio.NewWriter(wc)
-			if err := u.c.ReadFlash(e, bw, p); err != nil {
-				return err
-			}
-			return bw.Flush()
+			return saveTo(path, func(w io.Writer) error { return u.c.ReadFlash(e, w, p) })
 		})
 	})
 }
@@ -558,14 +610,9 @@ func (u *UI) readSRAM() {
 	if e.hcs12() {
 		name, ext = "eeprom.bin", ".bin"
 	}
-	u.save(name, ext, func(wc io.WriteCloser) {
+	u.save(name, ext, func(path string) {
 		u.run("Read "+u.ramLabel(), e.SRAMSize, func(p progressFn) error {
-			defer wc.Close()
-			bw := bufio.NewWriter(wc)
-			if err := u.c.ReadSRAM(e, bw, p); err != nil {
-				return err
-			}
-			return bw.Flush()
+			return saveTo(path, func(w io.Writer) error { return u.c.ReadSRAM(e, w, p) })
 		})
 	})
 }
@@ -594,7 +641,11 @@ func (u *UI) eraseFlash() {
 	dialog.ShowConfirm("Erase flash",
 		"Current contents of flash memory will be lost!\nDo you want to continue?",
 		func(ok bool) {
-			if ok {
+			switch {
+			case !ok:
+			case u.probe.Checked:
+				u.probed(u.eraseBtn, "Erase flash", e, (*probe).erase)
+			default:
 				u.run("Erase flash", e.FlashSize, func(p progressFn) error {
 					return u.c.EraseFlash(e, p)
 				})
@@ -609,7 +660,7 @@ func (u *UI) writeFlash() {
 	}
 	u.open(".bin", func(bin []byte) {
 		id, ok := u.c.(Identifier)
-		if !ok || !strings.HasPrefix(e.Name, "Trionic 5") {
+		if !ok || !e.trionic5() || u.probe.Checked { // with a probe the chips are checked on contact
 			u.confirmWrite(e, bin)
 			return
 		}
@@ -622,7 +673,7 @@ func (u *UI) writeFlash() {
 			if err != nil {
 				return err
 			}
-			if !strings.HasPrefix(found.Name, "Trionic 5") {
+			if !found.trionic5() {
 				return fmt.Errorf("%s selected, but the flash chips say %s: %s", e.Name, found.Name, chips)
 			}
 			fyne.Do(func() {
@@ -656,6 +707,12 @@ func (u *UI) confirmWrite(e *ECU, bin []byte) {
 				return
 			}
 			erase, verify := u.erase.Checked, u.verify.Checked
+			if u.probe.Checked {
+				u.probed(u.writeBtn, "Write flash", e, func(pr *probe, p progressFn) error {
+					return pr.write(bin, erase, p)
+				})
+				return
+			}
 			u.run("Write flash", e.FlashSize, func(p progressFn) error {
 				if err := u.c.WriteFlash(e, bin, erase, p); err != nil {
 					return err
@@ -669,12 +726,14 @@ func (u *UI) confirmWrite(e *ECU, bin []byte) {
 					return err
 				}
 				if !bytes.Equal(buf.Bytes(), bin) {
-					return errors.New("verify failed: flash contents differ from file")
+					return errVerify
 				}
 				return nil
 			})
 		}, u.win)
 }
+
+var errVerify = errors.New("verify failed: flash contents differ from file")
 
 // open asks for a source file and hands its contents to fn.
 func (u *UI) open(ext string, fn func([]byte)) {
@@ -688,19 +747,38 @@ func (u *UI) open(ext string, fn func([]byte)) {
 	})
 }
 
-// save asks for a target file and hands the writer to fn.
-func (u *UI) save(name, ext string, fn func(io.WriteCloser)) {
+// save asks for a target file and hands its path to fn, which writes it with saveTo.
+func (u *UI) save(name, ext string, fn func(path string)) {
 	u.cfg.SaveFile(name, ext, func(path string) {
 		if !strings.HasSuffix(strings.ToLower(path), ext) {
 			path += ext
 		}
-		f, err := os.Create(path)
-		if err != nil {
-			dialog.ShowError(err, u.win)
-			return
-		}
-		fn(f)
+		fn(path)
 	})
+}
+
+// saveTo has fn write a file next to path that replaces path once it is
+// complete, so a failed read leaves an earlier dump alone.
+func saveTo(path string, fn func(io.Writer) error) error {
+	part := path + ".part"
+	f, err := os.Create(part)
+	if err != nil {
+		return err
+	}
+	bw := bufio.NewWriter(f)
+	if err = fn(bw); err == nil {
+		err = bw.Flush()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(part, path)
+	}
+	if err != nil {
+		_ = os.Remove(part)
+	}
+	return err
 }
 
 func (u *UI) logf(format string, args ...any) {
