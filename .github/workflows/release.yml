@@ -109,3 +109,11 @@ jobs:
         files: |
           bdmtool_windows_x64.zip
 
+  announce:
+    needs: [linux, windows]
+    if: github.ref_type == 'tag'
+    uses: ./.github/workflows/announce.yml
+    with:
+      name: BDM Tool
+    secrets:
+      webhook: ${{ secrets.DISCORD_WEBHOOK }}
